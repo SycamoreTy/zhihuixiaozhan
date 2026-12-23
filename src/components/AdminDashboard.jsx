@@ -912,15 +912,7 @@ export default function AdminDashboard({
                 {settingsForm[field] ? (
                   <img src={settingsForm[field]} alt={label} className="qr-preview-thumb" />
                 ) : (
-                  <div
-                    className="qr-preview-thumb"
-                    style={{
-                      display: 'grid',
-                      placeItems: 'center',
-                      color: 'var(--ink-muted)',
-                      fontSize: 12.5,
-                    }}
-                  >
+                  <div className="qr-preview-thumb qr-preview-empty">
                     暂未上传图片
                   </div>
                 )}

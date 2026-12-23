@@ -6,6 +6,8 @@ import {
   LogOut,
   LogIn,
   ChevronDown,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { api } from './api.js';
 import AuthModal from './components/AuthModal.jsx';
@@ -35,7 +37,7 @@ const FAQS = [
 
 const FALLBACK_SETTINGS = {
   storeName: '智慧小站',
-  announcement: '人工核对发货 · 下单付款请备注订单号 · 售后问题直接点右下角联系客服',
+  announcement: '',
   serviceHours: '营业时间 09:00 - 23:30',
   wechatId: '请在后台填写微信号',
   wechatQrUrl: '',
@@ -44,9 +46,21 @@ const FALLBACK_SETTINGS = {
   paymentNote: '扫码付款时请备注订单号，付完点下方「我已完成付款」通知店主发货。',
 };
 
+function getInitialTheme() {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = localStorage.getItem('zhihui_theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
 export default function App() {
   const initialAdminRoute = typeof window !== 'undefined' && window.location.pathname === '/admin';
   const [activeView, setActiveView] = useState(initialAdminRoute ? 'admin' : 'store');
+  const [theme, setTheme] = useState(getInitialTheme);
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
 
@@ -218,6 +232,23 @@ export default function App() {
     setChatOpen(true);
   };
 
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem('zhihui_theme', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
   const navigateView = (view) => {
     setActiveView(view);
     if (view === 'admin') {
@@ -283,13 +314,14 @@ export default function App() {
                   <span className="user-avatar">
                     {(user.displayName || user.email || 'U')[0].toUpperCase()}
                   </span>
-                  <span>{user.displayName || user.email}</span>
+                  <span className="user-name-text">{user.displayName || user.email}</span>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="icon-btn"
                   onClick={handleLogout}
                   title="退出登录"
+                  aria-label="退出登录"
                 >
                   <LogOut size={15} />
                 </button>
@@ -304,6 +336,17 @@ export default function App() {
                 <LogIn size={15} /> 登录 / 注册
               </button>
             )}
+
+            <button
+              type="button"
+              id="theme-toggle-btn"
+              className="icon-btn theme-toggle-btn"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? '切换到日间模式' : '切换到夜间模式'}
+              aria-label={theme === 'dark' ? '切换到日间模式' : '切换到夜间模式'}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
           </div>
         </div>
       </header>
@@ -351,16 +394,18 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact 1-line Purchase Flow */}
+            {/* Compact Purchase Flow */}
             <div className="flow-strip">
               <span className="flow-label">下单流程</span>
-              <span className="flow-item">1. 选择商品提交订单</span>
-              <span className="flow-sep">→</span>
-              <span className="flow-item">2. 扫码付款并备注订单号</span>
-              <span className="flow-sep">→</span>
-              <span className="flow-item">3. 店主核对后发货</span>
-              <span className="flow-sep">→</span>
-              <span className="flow-item">4. 订单页查收卡密</span>
+              <div className="flow-steps">
+                <span className="flow-item">1. 选商品下单</span>
+                <span className="flow-sep">→</span>
+                <span className="flow-item">2. 扫码备注单号</span>
+                <span className="flow-sep">→</span>
+                <span className="flow-item">3. 店主核对发货</span>
+                <span className="flow-sep">→</span>
+                <span className="flow-item">4. 订单页查卡密</span>
+              </div>
             </div>
 
             {/* Category Sections */}

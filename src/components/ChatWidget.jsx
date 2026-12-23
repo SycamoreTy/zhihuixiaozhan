@@ -123,26 +123,15 @@ export default function ChatWidget({
           </div>
 
           {showWechatCard && (
-            <div
-              style={{
-                padding: '12px 14px',
-                background: '#f0faf6',
-                borderBottom: '1px solid var(--brand-border)',
-                fontSize: 13,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
-            >
-              <div style={{ fontWeight: 600, color: 'var(--brand-hover)' }}>
+            <div className="wechat-strip">
+              <div style={{ fontWeight: 600, color: 'var(--brand)' }}>
                 微信：<span className="mono">{storeSettings?.wechatId || '暂未设置'}</span>
               </div>
               {storeSettings?.supportQrUrl ? (
                 <img
                   src={storeSettings.supportQrUrl}
                   alt="客服微信二维码"
-                  style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: 6, background: '#fff' }}
+                  style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: 6, background: '#fff', padding: 3 }}
                 />
               ) : (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyWechat}>
