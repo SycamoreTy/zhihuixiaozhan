@@ -229,14 +229,6 @@ export default function App() {
 
   return (
     <div className="page-shell">
-      {/* Compact Top Announcement Strip */}
-      <div className="notice-bar">
-        <div className="notice-bar-inner">
-          <span>{storeSettings.announcement}</span>
-          <span className="notice-hours">{storeSettings.serviceHours}</span>
-        </div>
-      </div>
-
       {/* Header */}
       <header className="site-header">
         <div className="header-inner">

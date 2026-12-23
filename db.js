@@ -69,7 +69,7 @@ export const DEFAULT_PRODUCTS = [
 
 export const DEFAULT_SETTINGS = {
   storeName: '智慧小站',
-  announcement: '人工核对发货 · 下单付款请备注订单号 · 售后问题直接点右下角联系客服',
+  announcement: '',
   serviceHours: '营业时间 09:00 - 23:30',
   wechatId: '请在后台填写微信号',
   wechatQrUrl: '',
@@ -80,6 +80,7 @@ export const DEFAULT_SETTINGS = {
 
 const LEGACY_ANNOUNCEMENTS = new Set([
   'OpenAI 官方直充 · 全线商品 30 天质保 · 下单后人工极速核对发货',
+  '人工核对发货 · 下单付款请备注订单号 · 售后问题直接点右下角联系客服',
 ]);
 
 const LEGACY_SUBTITLES = new Set([
