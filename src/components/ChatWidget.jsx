@@ -3,9 +3,9 @@ import { MessageCircle, X, Send, Copy, Check, QrCode } from 'lucide-react';
 import { api, formatTime } from '../api.js';
 
 const QUICK_QUESTIONS = [
-  '官方直充需要提供密码吗？',
-  '付款后大概多久能发货？',
-  '30天质保如果掉订阅怎么售后？',
+  '付款后多久发货？',
+  '怎么查订单和卡密？',
+  '质保售后怎么处理？',
 ];
 
 export default function ChatWidget({
@@ -54,7 +54,7 @@ export default function ChatWidget({
       setText('');
       await onRefreshChat?.();
     } catch (err) {
-      setErrMsg(err.message || '消息发送失败，请稍后重试。');
+      setErrMsg(err.message || '发送失败，请重试');
     } finally {
       setSending(false);
     }
@@ -64,14 +64,13 @@ export default function ChatWidget({
     const body = (contentToSend ?? text).trim();
     if (!body) return;
     if (body.length > 1000) {
-      setErrMsg('单条消息不能超过 1000 字。');
+      setErrMsg('单条消息不能超过 1000 字');
       return;
     }
     setErrMsg('');
     if (!user) {
       onRequireAuth?.({
         defaultTab: 'register',
-        subtitle: '邮箱登录或注册后即可开启专属一对一实时客服对话',
         onSuccess: () => deliverMessage(body),
       });
       return;
@@ -95,24 +94,19 @@ export default function ChatWidget({
       {isOpen && (
         <aside className="chat-drawer" aria-label="在线客服对话">
           <div className="chat-drawer-head">
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>在线客服 · 人工实时对接</div>
-              <div style={{ fontSize: 12, color: '#a7d5c8' }}>
-                {storeSettings?.serviceHours || '每日 09:00 - 23:30 实时在线'}
-              </div>
-            </div>
+            <span style={{ fontWeight: 700, fontSize: 15 }}>在线客服</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
                 type="button"
                 className="btn btn-sm"
-                style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', padding: '5px 10px' }}
+                style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '5px 10px' }}
                 onClick={() => setShowWechatCard((v) => !v)}
               >
                 <QrCode size={13} /> 店主微信
               </button>
               <button
                 type="button"
-                aria-label="收起客服窗口"
+                aria-label="关闭客服窗口"
                 onClick={() => setIsOpen(false)}
                 style={{
                   background: 'transparent',
@@ -134,24 +128,21 @@ export default function ChatWidget({
                 padding: '12px 14px',
                 background: '#f0faf6',
                 borderBottom: '1px solid var(--brand-border)',
-                fontSize: 12.5,
+                fontSize: 13,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 10,
               }}
             >
-              <div>
-                <div style={{ fontWeight: 700, color: 'var(--brand-hover)' }}>
-                  店主微信号：<span className="mono">{storeSettings?.wechatId || '暂未配置'}</span>
-                </div>
-                <div style={{ color: 'var(--ink-secondary)' }}>添加微信方便发付款截图与下月续费提醒</div>
+              <div style={{ fontWeight: 600, color: 'var(--brand-hover)' }}>
+                微信：<span className="mono">{storeSettings?.wechatId || '暂未设置'}</span>
               </div>
               {storeSettings?.supportQrUrl ? (
                 <img
                   src={storeSettings.supportQrUrl}
                   alt="客服微信二维码"
-                  style={{ width: 62, height: 62, objectFit: 'contain', borderRadius: 6, background: '#fff' }}
+                  style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: 6, background: '#fff' }}
                 />
               ) : (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyWechat}>
@@ -179,7 +170,7 @@ export default function ChatWidget({
           <div className="chat-messages">
             <div className="msg-row theirs">
               <div className="msg-bubble">
-                您好！欢迎光临{storeSettings?.storeName || '本店'}。有关 Go / Plus / Pro 100 官方直充、30天质保或已下单催发，直接在这里发消息给我即可实时沟通。
+                你好，请问有什么可以帮您？催单请直接发订单号。
               </div>
             </div>
 
@@ -189,7 +180,7 @@ export default function ChatWidget({
                 <div key={m.id} className={`msg-row ${mine ? 'mine' : 'theirs'}`}>
                   <div className="msg-bubble">{m.text}</div>
                   <span className="msg-time">
-                    {mine ? '我' : '店主客服'} · {formatTime(m.createdAt)}
+                    {mine ? '我' : '客服'} · {formatTime(m.createdAt)}
                   </span>
                 </div>
               );
@@ -215,7 +206,7 @@ export default function ChatWidget({
               className="input"
               style={{ padding: '8px 12px' }}
               maxLength={1000}
-              placeholder={user ? '输入消息，实时发给店主...' : '输入问题，点击发送时将快捷登录...'}
+              placeholder="输入消息..."
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
@@ -238,9 +229,9 @@ export default function ChatWidget({
         onClick={() => setIsOpen((v) => !v)}
         aria-label="打开在线客服"
       >
-        <MessageCircle size={19} />
+        <MessageCircle size={18} />
         <span>在线客服</span>
-        {thread?.unreadByCustomer && <span className="fab-dot" aria-label="有未读客服回复" />}
+        {thread?.unreadByCustomer && <span className="fab-dot" aria-label="有未读消息" />}
       </button>
     </>
   );

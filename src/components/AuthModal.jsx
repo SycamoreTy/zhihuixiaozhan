@@ -4,7 +4,6 @@ import { api } from '../api.js';
 
 export default function AuthModal({
   defaultTab = 'login',
-  subtitle,
   adminMode = false,
   onClose,
   onSuccess,
@@ -23,19 +22,19 @@ export default function AuthModal({
 
     const cleanId = identifier.trim();
     if (!cleanId) {
-      setError(tab === 'register' ? '请输入电子邮箱。' : '请输入邮箱或管理员账号。');
+      setError(tab === 'register' ? '请输入电子邮箱' : '请输入账号');
       return;
     }
     if (tab === 'register' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanId)) {
-      setError('请输入有效的电子邮箱地址（支持 QQ / 163 / Gmail 等）。');
+      setError('邮箱格式不正确');
       return;
     }
     if (password.length < 6) {
-      setError('密码长度至少需要 6 位。');
+      setError('密码至少 6 位');
       return;
     }
     if (tab === 'register' && password !== confirmPassword) {
-      setError('两次输入的密码不一致，请核对。');
+      setError('两次输入的密码不一致');
       return;
     }
 
@@ -47,7 +46,7 @@ export default function AuthModal({
           : await api.login({ email: cleanId, password });
       onSuccess?.(res.user);
     } catch (err) {
-      setError(err.message || '操作失败，请重试。');
+      setError(err.message || '操作失败，请重试');
     } finally {
       setBusy(false);
     }
@@ -61,18 +60,11 @@ export default function AuthModal({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="modal-card" style={{ maxWidth: 440 }}>
+      <div className="modal-card" style={{ maxWidth: 420 }}>
         <div className="modal-header">
-          <div>
-            <h2 id="auth-modal-title" className="modal-title">
-              {adminMode ? '店主管理后台登录' : tab === 'register' ? '邮箱快捷注册' : '账号登录'}
-            </h2>
-            {subtitle && (
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                {subtitle}
-              </div>
-            )}
-          </div>
+          <h2 id="auth-modal-title" className="modal-title">
+            {adminMode ? '店主后台登录' : tab === 'register' ? '邮箱注册' : '账号登录'}
+          </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭窗口">
             <X size={18} />
           </button>
@@ -101,7 +93,7 @@ export default function AuthModal({
                   setError('');
                 }}
               >
-                邮箱注册（QQ / 163）
+                新用户注册
               </button>
             </div>
           )}
@@ -123,7 +115,7 @@ export default function AuthModal({
                     className="input input-with-icon"
                     type="text"
                     maxLength={80}
-                    placeholder="例如：张同学（不填默认使用邮箱前缀）"
+                    placeholder="不填则默认取邮箱前缀"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                   />
@@ -133,7 +125,7 @@ export default function AuthModal({
 
             <div className="field">
               <label htmlFor="auth-email">
-                {adminMode ? '管理员账号 *' : tab === 'register' ? '电子邮箱 *' : '电子邮箱 / 管理员账号 *'}
+                {adminMode ? '管理员账号' : '电子邮箱'}
               </label>
               <div className="input-icon-wrap">
                 <Mail size={15} className="input-icon" />
@@ -143,11 +135,7 @@ export default function AuthModal({
                   type={tab === 'register' ? 'email' : 'text'}
                   maxLength={120}
                   required
-                  placeholder={
-                    adminMode
-                      ? '请输入后台管理员用户名（默认 admin）'
-                      : '支持 QQ / 163 / Gmail 等任意邮箱'
-                  }
+                  placeholder={adminMode ? 'admin' : 'QQ / 163 / Gmail 等任意邮箱'}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                 />
@@ -155,7 +143,7 @@ export default function AuthModal({
             </div>
 
             <div className="field">
-              <label htmlFor="auth-password">密码 *</label>
+              <label htmlFor="auth-password">密码</label>
               <div className="input-icon-wrap">
                 <Lock size={15} className="input-icon" />
                 <input
@@ -165,7 +153,7 @@ export default function AuthModal({
                   minLength={6}
                   maxLength={72}
                   required
-                  placeholder={tab === 'register' ? '请设置至少 6 位密码' : '请输入密码'}
+                  placeholder={tab === 'register' ? '至少 6 位' : '请输入密码'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
@@ -174,7 +162,7 @@ export default function AuthModal({
 
             {tab === 'register' && (
               <div className="field">
-                <label htmlFor="auth-password-confirm">确认密码 *</label>
+                <label htmlFor="auth-password-confirm">确认密码</label>
                 <div className="input-icon-wrap">
                   <Lock size={15} className="input-icon" />
                   <input
@@ -184,7 +172,7 @@ export default function AuthModal({
                     minLength={6}
                     maxLength={72}
                     required
-                    placeholder="请再次输入密码"
+                    placeholder="再输入一次密码"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                   />
@@ -199,20 +187,14 @@ export default function AuthModal({
               disabled={busy}
             >
               {busy
-                ? '正在提交...'
+                ? '提交中...'
                 : adminMode
-                  ? '登录店主管理后台'
+                  ? '登录后台'
                   : tab === 'register'
-                    ? '立即注册并继续'
-                    : '登录并继续'}
+                    ? '注册并继续'
+                    : '登录'}
             </button>
           </form>
-
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
-            {adminMode
-              ? '管理员账号与密码在 Render 环境变量 ADMIN_USERNAME / ADMIN_PASSWORD 中配置。'
-              : '国内网络直连秒登，无需外部账号。登录后订单与卡密将永久安全绑定到您的账号。'}
-          </div>
         </div>
       </div>
     </div>

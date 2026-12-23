@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Copy, Check, MessageCircle, ShieldCheck, QrCode } from 'lucide-react';
+import { X, Copy, Check, MessageCircle, QrCode } from 'lucide-react';
 import { api } from '../api.js';
 
 export default function CheckoutModal({
@@ -34,7 +34,7 @@ export default function CheckoutModal({
       setCopiedField(label);
       setTimeout(() => setCopiedField(''), 1800);
     } catch {
-      setError('复制失败，请手动选中复制。');
+      setError('复制失败，请手动选中复制');
     }
   };
 
@@ -53,7 +53,7 @@ export default function CheckoutModal({
       setStep('pay');
       onOrderCreated?.(created);
     } catch (err) {
-      setError(err.message || '提交订单失败，请稍后重试。');
+      setError(err.message || '提交订单失败，请稍后重试');
     } finally {
       setSubmitting(false);
     }
@@ -64,17 +64,16 @@ export default function CheckoutModal({
     setError('');
     const trimmedContact = contact.trim();
     if (!trimmedContact || trimmedContact.length > 100) {
-      setError('请填写有效的微信号或邮箱（1~100字），方便店主核对并发货。');
+      setError('请填写微信号或邮箱，方便发货联系');
       return;
     }
     if (note.trim().length > 300) {
-      setError('备注内容不能超过 300 字。');
+      setError('备注不能超过 300 字');
       return;
     }
     if (!user) {
       onRequireAuth?.({
         defaultTab: 'register',
-        subtitle: '用 QQ / 163 等任意邮箱注册登录后即可生成专属订单',
         onSuccess: () => submitOrder(trimmedContact),
       });
       return;
@@ -92,7 +91,7 @@ export default function CheckoutModal({
       onOrderUpdated?.(updated);
       onClose('go_orders');
     } catch (err) {
-      setError(err.message || '更新付款状态失败，请稍后重试。');
+      setError(err.message || '更新状态失败，请稍后重试');
     } finally {
       setSubmitting(false);
     }
@@ -106,7 +105,7 @@ export default function CheckoutModal({
       <div className="modal-card">
         <div className="modal-header">
           <h2 id="checkout-modal-title" className="modal-title">
-            {step === 'form' ? '填写下单信息' : '扫码完成付款'}
+            {step === 'form' ? '确认下单' : '扫码付款'}
           </h2>
           <button type="button" className="icon-btn" onClick={() => onClose()} aria-label="关闭窗口">
             <X size={18} />
@@ -117,23 +116,18 @@ export default function CheckoutModal({
           {error && <div className="inline-alert error" style={{ marginBottom: 0 }}>{error}</div>}
 
           {step === 'form' && product && (
-            <form onSubmit={handleCreateOrder} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <form onSubmit={handleCreateOrder} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
               <div className="checkout-summary">
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 15 }}>
-                    {product.category} · {product.name}
-                  </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                    {product.duration} · {product.warranty}
-                  </div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>
+                  [{product.category}] {product.name} · {product.duration} · {product.warranty}
                 </div>
-                <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--brand)' }}>
+                <div className="mono" style={{ fontSize: 19, fontWeight: 700, color: 'var(--brand)' }}>
                   ¥{unitPrice.toFixed(1)}
                 </div>
               </div>
 
               <div className="field">
-                <label>购买数量</label>
+                <label>数量</label>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div className="qty-control">
                     <button
@@ -152,31 +146,28 @@ export default function CheckoutModal({
                       +
                     </button>
                   </div>
-                  <div>
-                    <span style={{ fontSize: 13, color: 'var(--ink-muted)', marginRight: 6 }}>应付总额</span>
-                    <span className="mono" style={{ fontSize: 22, fontWeight: 700 }}>
-                      ¥{totalPrice.toFixed(1)}
-                    </span>
+                  <div className="mono" style={{ fontSize: 21, fontWeight: 700 }}>
+                    合计 ¥{totalPrice.toFixed(1)}
                   </div>
                 </div>
               </div>
 
               <div className="field">
-                <label htmlFor="checkout-contact">您的微信号或常用邮箱 *</label>
+                <label htmlFor="checkout-contact">联系微信号或邮箱 *</label>
                 <input
                   id="checkout-contact"
                   className="input"
                   type="text"
                   maxLength={100}
                   required
-                  placeholder="例如：微信 wxid_xxx 或 xxx@qq.com（用于发货和售后对接）"
+                  placeholder="填写微信号或常用邮箱，用于发货通知"
                   value={contact}
                   onChange={(e) => setContact(e.target.value)}
                 />
               </div>
 
               <div className="field">
-                <label>选择付款方式</label>
+                <label>付款方式</label>
                 <div className="pay-method-grid">
                   <button
                     type="button"
@@ -196,18 +187,15 @@ export default function CheckoutModal({
               </div>
 
               <div className="field">
-                <label htmlFor="checkout-note">买家备注（选填）</label>
+                <label htmlFor="checkout-note">备注（选填）</label>
                 <textarea
                   id="checkout-note"
                   className="textarea"
                   maxLength={300}
-                  placeholder="例如：希望什么时候联系直充，或填写您的 OpenAI 注册邮箱（切勿填写密码）"
+                  placeholder="选填（切勿在此填写账号密码）"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                 />
-                <span className="field-hint">
-                  安全提示：请勿在备注中填写账号密码，直充方式将由客服一对一安全指导。
-                </span>
               </div>
 
               <button
@@ -216,12 +204,11 @@ export default function CheckoutModal({
                 className="btn btn-primary btn-block"
                 disabled={submitting}
               >
-                <ShieldCheck size={17} />
                 {submitting
-                  ? '正在创建订单...'
+                  ? '提交中...'
                   : user
-                    ? `提交订单 · 应付 ¥${totalPrice.toFixed(1)}`
-                    : `邮箱登录 / 注册并提交订单（¥${totalPrice.toFixed(1)}）`}
+                    ? `提交订单 · ¥${totalPrice.toFixed(1)}`
+                    : `登录 / 注册并提交订单 · ¥${totalPrice.toFixed(1)}`}
               </button>
             </form>
           )}
@@ -229,11 +216,8 @@ export default function CheckoutModal({
           {step === 'pay' && order && (
             <>
               <div className="order-code-box">
-                <div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>您的专属订单号（付款请备注）</div>
-                  <div className="mono" style={{ fontSize: 16, fontWeight: 700 }}>
-                    {order.orderNo}
-                  </div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+                  订单号：{order.orderNo}
                 </div>
                 <button
                   type="button"
@@ -241,7 +225,7 @@ export default function CheckoutModal({
                   onClick={() => handleCopy(order.orderNo, 'orderNo')}
                 >
                   {copiedField === 'orderNo' ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedField === 'orderNo' ? '已复制' : '复制订单号'}
+                  {copiedField === 'orderNo' ? '已复制' : '复制'}
                 </button>
               </div>
 
@@ -263,11 +247,11 @@ export default function CheckoutModal({
               </div>
 
               <div className="qr-panel">
-                <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                  请使用<strong>{paymentMethod === 'alipay' ? '支付宝' : '微信'}</strong>扫描下方收款码，实付金额：
-                  <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--brand)', marginLeft: 4 }}>
+                <div style={{ fontSize: 14 }}>
+                  {paymentMethod === 'alipay' ? '支付宝' : '微信'}扫码支付：
+                  <strong className="mono" style={{ fontSize: 22, color: 'var(--brand)', marginLeft: 4 }}>
                     ¥{Number(order.totalPrice).toFixed(1)}
-                  </span>
+                  </strong>
                 </div>
 
                 {activeQr ? (
@@ -278,30 +262,31 @@ export default function CheckoutModal({
                   />
                 ) : (
                   <div className="qr-placeholder">
-                    <QrCode size={32} style={{ color: 'var(--ink-muted)', marginBottom: 8 }} />
-                    <div style={{ fontWeight: 600, color: 'var(--ink-primary)', marginBottom: 4 }}>
-                      店主暂未上传{paymentMethod === 'alipay' ? '支付宝' : '微信'}收款码图片
-                    </div>
-                    <div style={{ marginBottom: 10 }}>
-                      请点击下方“联系在线客服”获取收款方式，或添加店主微信：
-                      <strong className="mono">{storeSettings?.wechatId || '待配置'}</strong>
+                    <QrCode size={28} style={{ color: 'var(--ink-secondary)', marginBottom: 8 }} />
+                    <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                      暂未上传{paymentMethod === 'alipay' ? '支付宝' : '微信'}收款码，请联系客服付款
                     </div>
                     {storeSettings?.wechatId && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleCopy(storeSettings.wechatId, 'wechat')}
-                      >
-                        {copiedField === 'wechat' ? <Check size={14} /> : <Copy size={14} />}
-                        {copiedField === 'wechat' ? '已复制微信号' : '复制店主微信号'}
-                      </button>
+                      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
+                        <span className="mono">微信：{storeSettings.wechatId}</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleCopy(storeSettings.wechatId, 'wechat')}
+                        >
+                          {copiedField === 'wechat' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedField === 'wechat' ? '已复制' : '复制'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
 
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', textAlign: 'left', width: '100%' }}>
-                  {storeSettings?.paymentNote}
-                </div>
+                {storeSettings?.paymentNote && (
+                  <div style={{ fontSize: 13, color: 'var(--ink-secondary)', width: '100%', textAlign: 'left' }}>
+                    {storeSettings.paymentNote}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -314,7 +299,7 @@ export default function CheckoutModal({
                     onClick={handleConfirmPaid}
                   >
                     <Check size={17} />
-                    {submitting ? '正在通知店主...' : '我已完成付款，通知店主核对发货'}
+                    {submitting ? '提交中...' : '我已完成付款'}
                   </button>
                 )}
                 <button
@@ -323,12 +308,12 @@ export default function CheckoutModal({
                   onClick={() => {
                     onClose();
                     onOpenChatWithText?.(
-                      `你好，我已下单 ${order.orderNo}（${order.productName} ×${order.quantity}，¥${Number(order.totalPrice).toFixed(1)}），麻烦帮忙确认一下发货~`
+                      `你好，我已下单 ${order.orderNo}（${order.productName} ×${order.quantity}，¥${Number(order.totalPrice).toFixed(1)}），麻烦核对发货。`
                     );
                   }}
                 >
                   <MessageCircle size={16} />
-                  打开在线客服沟通 / 发送付款确认
+                  联系在线客服
                 </button>
               </div>
             </>

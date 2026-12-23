@@ -12,18 +12,17 @@ export const DEFAULT_PRODUCTS = [
     id: 'openai-go',
     category: 'OpenAI',
     name: 'Go 会员',
-    subtitle: '官方直充 · 30天质保，轻度对话与日常高效办公入门之选',
-    badge: '入门优选',
+    subtitle: '',
+    badge: '',
     price: 38.8,
-    originalPrice: 58,
-    duration: '1 个月（30天）',
-    warranty: '30天稳定质保',
-    deliveryMethod: '人工直充 / 自助卡密发货',
+    originalPrice: 0,
+    duration: '1个月',
+    warranty: '30天质保',
+    deliveryMethod: '官方直充',
     features: [
-      '官方渠道直充，稳定不掉线',
-      '30天全程质保，掉订阅包售后',
-      '适合日常问答、翻译与资料整理',
-      '拍下后客服人工极速核对发货',
+      '官方直充，30天质保',
+      '有效期 1 个月（30天）',
+      '拍下付款后人工核对发货',
     ],
     active: true,
     sortOrder: 1,
@@ -32,18 +31,17 @@ export const DEFAULT_PRODUCTS = [
     id: 'openai-plus',
     category: 'OpenAI',
     name: 'Plus 会员',
-    subtitle: '官方直充 · 30天质保，高频主力推荐，解锁完整推理与高级模型',
-    badge: '最受欢迎',
+    subtitle: '',
+    badge: '热卖',
     price: 128.8,
-    originalPrice: 148,
-    duration: '1 个月（30天）',
-    warranty: '30天稳定质保',
-    deliveryMethod: '人工直充 / 自助卡密发货',
+    originalPrice: 0,
+    duration: '1个月',
+    warranty: '30天质保',
+    deliveryMethod: '官方直充',
     features: [
-      '官方正版 Plus 订阅权益，原号直充',
-      '30天全程质保，异常按约赔付/补充',
-      '解锁高级推理、文件分析与图像生成',
-      '支持实时客服一对一答疑与续费提醒',
+      '官方直充，30天质保',
+      '有效期 1 个月（30天）',
+      '拍下付款后人工核对发货',
     ],
     active: true,
     sortOrder: 2,
@@ -52,18 +50,17 @@ export const DEFAULT_PRODUCTS = [
     id: 'openai-pro100',
     category: 'OpenAI',
     name: 'Pro 100 会员',
-    subtitle: '官方直充 · 30天质保，深度科研、工程开发与重度用户专享高额算力',
-    badge: '专业重度',
+    subtitle: '',
+    badge: '',
     price: 688.8,
-    originalPrice: 740,
-    duration: '1 个月（30天）',
-    warranty: '30天稳定质保',
-    deliveryMethod: '人工一对一专属直充',
+    originalPrice: 0,
+    duration: '1个月',
+    warranty: '30天质保',
+    deliveryMethod: '官方直充',
     features: [
-      'Pro 100 高阶算力权益，官方通道直充',
-      '30天完整质保，专属客服优先响应',
-      '超高调用额度，适配编程与复杂任务',
-      '下单后优先排单，全程进度透明可查',
+      '官方直充，30天质保',
+      '有效期 1 个月（30天）',
+      '拍下付款后人工核对发货',
     ],
     active: true,
     sortOrder: 3,
@@ -72,15 +69,24 @@ export const DEFAULT_PRODUCTS = [
 
 export const DEFAULT_SETTINGS = {
   storeName: '智慧小站',
-  announcement: 'OpenAI 官方直充 · 全线商品 30 天质保 · 下单后人工极速核对发货',
-  serviceHours: '每日 09:00 - 23:30 实时在线',
-  wechatId: '请在店主后台填写你的微信号',
+  announcement: '人工核对发货 · 下单付款请备注订单号 · 售后问题直接点右下角联系客服',
+  serviceHours: '营业时间 09:00 - 23:30',
+  wechatId: '请在后台填写微信号',
   wechatQrUrl: '',
   alipayQrUrl: '',
   supportQrUrl: '',
-  paymentNote:
-    '请使用微信或支付宝扫码支付对应金额，付款时备注您的订单号，完成后点击「我已完成付款」或右下角联系在线客服，店主核对后将立即为您发货。',
+  paymentNote: '扫码付款时请备注订单号，付完点下方「我已完成付款」通知店主发货。',
 };
+
+const LEGACY_ANNOUNCEMENTS = new Set([
+  'OpenAI 官方直充 · 全线商品 30 天质保 · 下单后人工极速核对发货',
+]);
+
+const LEGACY_SUBTITLES = new Set([
+  '官方直充 · 30天质保，轻度对话与日常高效办公入门之选',
+  '官方直充 · 30天质保，高频主力推荐，解锁完整推理与高级模型',
+  '官方直充 · 30天质保，深度科研、工程开发与重度用户专享高额算力',
+]);
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -402,19 +408,56 @@ class PostgresStore {
     `);
 
     const now = new Date().toISOString();
-    const { rows: prodRows } = await this.pool.query('SELECT COUNT(*)::int AS cnt FROM store_products');
-    if (prodRows[0].cnt === 0) {
+    const { rows: prodRows } = await this.pool.query('SELECT id, data FROM store_products');
+    if (prodRows.length === 0) {
       for (const p of DEFAULT_PRODUCTS) {
         await this.upsertProduct({ ...p, updatedAt: now });
+      }
+    } else {
+      for (const row of prodRows) {
+        const d = row.data || {};
+        if (LEGACY_SUBTITLES.has(d.subtitle)) {
+          const fresh = DEFAULT_PRODUCTS.find((p) => p.id === row.id);
+          if (fresh) {
+            await this.upsertProduct({
+              ...d,
+              subtitle: fresh.subtitle,
+              badge: fresh.badge,
+              originalPrice: 0,
+              duration: fresh.duration,
+              warranty: fresh.warranty,
+              deliveryMethod: fresh.deliveryMethod,
+              features: fresh.features,
+              updatedAt: now,
+            });
+          }
+        }
       }
     }
 
     const { rows: setRows } = await this.pool.query(
-      'SELECT id FROM store_settings WHERE id = $1',
+      'SELECT id, data FROM store_settings WHERE id = $1',
       ['public']
     );
     if (setRows.length === 0) {
       await this.saveSettings({ ...DEFAULT_SETTINGS, updatedAt: now });
+    } else {
+      const cur = setRows[0].data || {};
+      if (LEGACY_ANNOUNCEMENTS.has(cur.announcement)) {
+        await this.saveSettings({
+          ...cur,
+          announcement: DEFAULT_SETTINGS.announcement,
+          serviceHours:
+            cur.serviceHours === '每日 09:00 - 23:30 实时在线'
+              ? DEFAULT_SETTINGS.serviceHours
+              : cur.serviceHours,
+          paymentNote:
+            cur.paymentNote?.startsWith('请使用微信或支付宝扫码支付对应金额')
+              ? DEFAULT_SETTINGS.paymentNote
+              : cur.paymentNote,
+          updatedAt: now,
+        });
+      }
     }
   }
 

@@ -175,17 +175,17 @@ export default function AdminDashboard({
   const startNewProduct = () => {
     setEditingProduct({
       isNew: true,
-      id: `openai-plan-${Date.now().toString().slice(-4)}`,
+      id: `item-${Date.now().toString().slice(-4)}`,
       category: 'OpenAI',
       name: '',
-      subtitle: '官方直充 · 30天质保',
-      badge: '新品上架',
+      subtitle: '',
+      badge: '',
       price: 99.8,
-      originalPrice: 120,
-      duration: '1 个月（30天）',
-      warranty: '30天稳定质保',
-      deliveryMethod: '人工直充 / 自助卡密发货',
-      featuresText: '官方渠道直充，稳定不掉线\n30天全程质保，掉订阅包售后',
+      originalPrice: 0,
+      duration: '1个月',
+      warranty: '30天质保',
+      deliveryMethod: '官方直充',
+      featuresText: '官方直充，30天质保\n拍下付款后人工核对发货',
       active: true,
       sortOrder: products.length + 1,
     });
@@ -290,11 +290,8 @@ export default function AdminDashboard({
 
   return (
     <section>
-      <div className="catalog-header">
-        <div>
-          <h2 className="section-title">店主管理后台</h2>
-          <p className="section-sub">实时接收客户订单、填卡密一键发货、回复在线客服，并随时调整价格与收款码。</p>
-        </div>
+      <div className="shop-toolbar" style={{ marginBottom: 18 }}>
+        <h2 className="zone-title">店主管理后台</h2>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRefreshAdmin?.()}>
           <RefreshCw size={14} /> 刷新数据
         </button>
@@ -773,17 +770,17 @@ export default function AdminDashboard({
               </div>
 
               <div className="field" style={{ marginTop: 14 }}>
-                <label>简短介绍</label>
+                <label>补充说明（选填）</label>
                 <input
                   className="input"
-                  required
-                  value={editingProduct.subtitle}
+                  placeholder="留空则不显示"
+                  value={editingProduct.subtitle || ''}
                   onChange={(e) => setEditingProduct({ ...editingProduct, subtitle: e.target.value })}
                 />
               </div>
 
               <div className="field" style={{ marginTop: 14 }}>
-                <label>商品卖点列表（每行一条）</label>
+                <label>规格说明（每行一条）</label>
                 <textarea
                   className="textarea"
                   value={editingProduct.featuresText}
@@ -832,7 +829,7 @@ export default function AdminDashboard({
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEditProduct(p)}>
-                      编辑定价 / 介绍
+                      编辑定价 / 规格
                     </button>
                     <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteProduct(p)}>
                       <Trash2 size={14} />
@@ -840,7 +837,7 @@ export default function AdminDashboard({
                   </div>
                 </div>
                 <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                  {p.subtitle} · {p.warranty} · {p.deliveryMethod}
+                  {[p.deliveryMethod, p.warranty, p.duration, p.subtitle].filter(Boolean).join(' · ')}
                 </div>
               </div>
             ))}

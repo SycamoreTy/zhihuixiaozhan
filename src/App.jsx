@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles,
-  ShieldCheck,
-  Clock,
-  Check,
+  Store,
   Search,
   LayoutDashboard,
   LogOut,
   LogIn,
-  ArrowRight,
-  MessageCircle,
+  ChevronDown,
 } from 'lucide-react';
 import { api } from './api.js';
 import AuthModal from './components/AuthModal.jsx';
@@ -20,32 +16,32 @@ import AdminDashboard from './components/AdminDashboard.jsx';
 
 const FAQS = [
   {
-    q: '官方直充需要提供账号密码吗？',
-    a: '默认采用安全直充或自助卡密兑换模式，请勿在订单备注中直接填写密码。下单付款后，店主会第一时间通过站内实时客服或微信指导您完成安全直充。',
+    q: '付款后多久发货？',
+    a: '营业时间（09:00 - 23:30）内一般 5~15 分钟人工处理；急单可直接点右下角客服发订单号。',
   },
   {
-    q: '付款后大概多久能发货？',
-    a: '工作时间（09:00 - 23:30）内通常 3~15 分钟极速响应；您付款后点击「我已完成付款」或在右下角发一条订单号消息，店主会优先为您核对处理。',
+    q: '直充类商品需要在备注里填密码吗？',
+    a: '不需要。切勿在订单备注中填密码，付款后店主会通过在线客服或微信发具体操作说明或卡密。',
   },
   {
-    q: '30 天质保具体如何保障？',
-    a: '本店 OpenAI 专区全线商品均享 30 天质保服务。有效期内如遇非个人违规导致的订阅异常或掉会员，凭订单号联系客服即可按约补发或售后处理。',
+    q: '质保怎么售后？',
+    a: '商品详情标注了质保期限（如 30 天质保）。质保期内非违规原因异常，凭订单号联系客服补发或处理。',
   },
   {
-    q: '忘记保存卡密或想看发货进度怎么办？',
-    a: '点击顶部「订单查询」即可随时查看历史订单进度与发货回执，所有卡密信息均安全绑定在您的注册邮箱账号下，仅您本人与店主可见。',
+    q: '在哪里查看发货内容和卡密？',
+    a: '点击顶部「订单查询」，用下单时的邮箱登录后即可实时查看处理进度和发货回执。',
   },
 ];
 
 const FALLBACK_SETTINGS = {
   storeName: '智慧小站',
-  announcement: 'OpenAI 官方直充 · 全线商品 30 天质保 · 下单后人工极速核对发货',
-  serviceHours: '每日 09:00 - 23:30 实时在线',
-  wechatId: '请在店主后台填写你的微信号',
+  announcement: '人工核对发货 · 下单付款请备注订单号 · 售后问题直接点右下角联系客服',
+  serviceHours: '营业时间 09:00 - 23:30',
+  wechatId: '请在后台填写微信号',
   wechatQrUrl: '',
   alipayQrUrl: '',
   supportQrUrl: '',
-  paymentNote: '付款时请备注订单号，完成后点击「我已完成付款」或联系在线客服核对发货。',
+  paymentNote: '扫码付款时请备注订单号，付完点下方「我已完成付款」通知店主发货。',
 };
 
 export default function App() {
@@ -57,7 +53,8 @@ export default function App() {
   const [products, setProducts] = useState([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [storeSettings, setStoreSettings] = useState(FALLBACK_SETTINGS);
-  const [selectedCategory, setSelectedCategory] = useState('OpenAI');
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [catalogSearch, setCatalogSearch] = useState('');
 
   // Buyer state
   const [myOrders, setMyOrders] = useState([]);
@@ -85,7 +82,7 @@ export default function App() {
       setProducts(data.products || []);
       if (data.settings) setStoreSettings({ ...FALLBACK_SETTINGS, ...data.settings });
     } catch {
-      // ignore transient network error
+      // ignore transient error
     } finally {
       setProductsLoading(false);
     }
@@ -118,7 +115,6 @@ export default function App() {
     }
   }, []);
 
-  // Initial load
   useEffect(() => {
     loadStorefront();
     api
@@ -128,7 +124,6 @@ export default function App() {
         if (initialAdminRoute && res.user?.role !== 'admin') {
           setAuthModal({
             adminMode: true,
-            subtitle: '请输入管理员账号与密码进入店主后台',
             onSuccess: (u) => {
               setUser(u);
               if (u?.role === 'admin') {
@@ -141,7 +136,6 @@ export default function App() {
       .catch(() => {});
   }, [loadStorefront, initialAdminRoute]);
 
-  // Load user-specific data & background refresh polling
   useEffect(() => {
     if (!user) {
       setMyOrders([]);
@@ -172,7 +166,6 @@ export default function App() {
     setAuthModal({
       defaultTab: opts.defaultTab || 'login',
       adminMode: Boolean(opts.adminMode),
-      subtitle: opts.subtitle || '国内直连无需外部账号，使用 QQ / 163 等任意邮箱即可注册登录',
       onSuccess: opts.onSuccess || null,
     });
   };
@@ -187,17 +180,32 @@ export default function App() {
   };
 
   const categories = useMemo(() => {
-    const set = new Set(products.map((p) => p.category));
-    if (set.size === 0) return ['OpenAI'];
+    const set = new Set(products.map((p) => p.category).filter(Boolean));
     return Array.from(set);
   }, [products]);
 
   const visibleProducts = useMemo(() => {
-    if (!categories.includes(selectedCategory)) {
-      return products;
+    const q = catalogSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (selectedCategory !== 'ALL' && p.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q) ||
+        (p.warranty || '').toLowerCase().includes(q)
+      );
+    });
+  }, [products, selectedCategory, catalogSearch]);
+
+  const groupedByCategory = useMemo(() => {
+    const map = new Map();
+    for (const item of visibleProducts) {
+      const cat = item.category || '其他';
+      if (!map.has(cat)) map.set(cat, []);
+      map.get(cat).push(item);
     }
-    return products.filter((p) => p.category === selectedCategory);
-  }, [products, categories, selectedCategory]);
+    return Array.from(map.entries());
+  }, [visibleProducts]);
 
   const adminPendingCount = useMemo(() => {
     const reviewing = allOrders.filter((o) => o.status === 'paid_reviewing').length;
@@ -220,15 +228,12 @@ export default function App() {
   };
 
   return (
-    <div>
-      {/* Top Announcement Bar */}
+    <div className="page-shell">
+      {/* Compact Top Announcement Strip */}
       <div className="notice-bar">
         <div className="notice-bar-inner">
-          <div className="notice-text">
-            <ShieldCheck size={15} />
-            <span>{storeSettings.announcement}</span>
-          </div>
-          <div className="notice-hours">{storeSettings.serviceHours}</div>
+          <span>{storeSettings.announcement}</span>
+          <span className="notice-hours">{storeSettings.serviceHours}</span>
         </div>
       </div>
 
@@ -241,12 +246,9 @@ export default function App() {
             onClick={() => navigateView('store')}
           >
             <span className="brand-mark">
-              <Sparkles size={19} />
+              <Store size={18} />
             </span>
-            <span>
-              <span className="brand-title">{storeSettings.storeName}</span>
-              <span className="brand-sub">OpenAI 官方直充 · 30天质保</span>
-            </span>
+            <h1 className="brand-title">{storeSettings.storeName}</h1>
           </button>
 
           <nav className="nav-tabs" aria-label="主导航">
@@ -256,7 +258,7 @@ export default function App() {
               className={`nav-tab ${activeView === 'store' ? 'active' : ''}`}
               onClick={() => navigateView('store')}
             >
-              OpenAI 专区
+              全部商品
             </button>
             <button
               type="button"
@@ -264,7 +266,7 @@ export default function App() {
               className={`nav-tab ${activeView === 'orders' ? 'active' : ''}`}
               onClick={() => navigateView('orders')}
             >
-              <Search size={14} /> 订单查询
+              订单查询
               {myOrders.length > 0 && <span className="count-pill">{myOrders.length}</span>}
             </button>
             {isAdmin && (
@@ -318,162 +320,140 @@ export default function App() {
         {/* STOREFRONT VIEW */}
         {activeView === 'store' && (
           <>
-            <section className="hero-section">
-              <div>
-                <div className="hero-eyebrow">OPENAI 官方直充专区</div>
-                <h1 className="hero-title">稳定直充，30天质保，人工极速发货</h1>
-                <p className="hero-desc">
-                  精选 Go、Plus 与 Pro 100 三档官方直充方案。国内网络直连访问，无需折腾海外支付，下单扫码备注订单号，店主一对一核对发货，全程进度实时可查。
-                </p>
-                <div className="hero-actions">
-                  <a href="#catalog" className="btn btn-primary">
-                    选购会员套餐 <ArrowRight size={16} />
-                  </a>
+            {/* Shop Toolbar: Category Zones + Search */}
+            <div className="shop-toolbar">
+              <div className="category-pills" role="tablist" aria-label="商品分区">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedCategory === 'ALL'}
+                  className={`category-pill ${selectedCategory === 'ALL' ? 'active' : ''}`}
+                  onClick={() => setSelectedCategory('ALL')}
+                >
+                  全部专区
+                </button>
+                {categories.map((cat) => (
                   <button
+                    key={cat}
                     type="button"
-                    className="btn btn-secondary"
-                    onClick={() => navigateView('orders')}
+                    role="tab"
+                    aria-selected={selectedCategory === cat}
+                    className={`category-pill ${selectedCategory === cat ? 'active' : ''}`}
+                    onClick={() => setSelectedCategory(cat)}
                   >
-                    自助查询订单
+                    {cat} 专区
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setChatOpen(true)}
-                  >
-                    <MessageCircle size={16} /> 咨询在线客服
-                  </button>
-                </div>
+                ))}
               </div>
 
-              <div className="hero-steps">
-                <div className="hero-step-item">
-                  <span className="hero-step-num">01</span>
-                  <div>
-                    <div className="hero-step-title">选择套餐并提交订单</div>
-                    <div className="hero-step-sub">填写联系方式获取专属订单号，随时可查进度</div>
-                  </div>
-                </div>
-                <div className="hero-step-item">
-                  <span className="hero-step-num">02</span>
-                  <div>
-                    <div className="hero-step-title">微信 / 支付宝扫码付款</div>
-                    <div className="hero-step-sub">备注订单号付款并点击通知店主核对</div>
-                  </div>
-                </div>
-                <div className="hero-step-item">
-                  <span className="hero-step-num">03</span>
-                  <div>
-                    <div className="hero-step-title">人工极速直充 · 30天质保</div>
-                    <div className="hero-step-sub">发货回执同步显示在查单页，客服全程售后兜底</div>
-                  </div>
-                </div>
+              <div className="search-wrap">
+                <Search size={15} className="search-icon" />
+                <input
+                  id="catalog-search-input"
+                  className="input search-input"
+                  type="text"
+                  placeholder="搜索商品..."
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                />
               </div>
-            </section>
+            </div>
 
-            <section id="catalog">
-              <div className="catalog-header">
-                <div>
-                  <h2 className="section-title">会员分区与套餐定价</h2>
-                  <p className="section-sub">全部套餐均享受官方直充渠道与 30 天质保承诺，按需选择即可。</p>
-                </div>
-                <div className="category-pills">
-                  {categories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={`category-pill ${selectedCategory === cat ? 'active' : ''}`}
-                      onClick={() => setSelectedCategory(cat)}
-                    >
-                      {cat} 专区
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {/* Compact 1-line Purchase Flow */}
+            <div className="flow-strip">
+              <span className="flow-label">下单流程</span>
+              <span className="flow-item">1. 选择商品提交订单</span>
+              <span className="flow-sep">→</span>
+              <span className="flow-item">2. 扫码付款并备注订单号</span>
+              <span className="flow-sep">→</span>
+              <span className="flow-item">3. 店主核对后发货</span>
+              <span className="flow-sep">→</span>
+              <span className="flow-item">4. 订单页查收卡密</span>
+            </div>
 
-              {productsLoading ? (
-                <div className="panel-card empty-state">正在加载在售会员套餐...</div>
-              ) : visibleProducts.length === 0 ? (
-                <div className="panel-card empty-state">
-                  当前分区暂无在售商品，请联系右下角客服或等待店主上架。
-                </div>
-              ) : (
-                <div className="product-grid">
-                  {visibleProducts.map((item) => {
-                    const featured = item.id === 'openai-plus' || item.badge === '最受欢迎';
-                    return (
-                      <article
-                        key={item.id}
-                        className={`product-card ${featured ? 'featured' : ''}`}
-                      >
-                        <div>
-                          <div className="product-top-row">
-                            <span className="product-cat-label">{item.category} 专区</span>
-                            {item.badge && <span className="product-badge">{item.badge}</span>}
-                          </div>
+            {/* Category Sections */}
+            {productsLoading ? (
+              <div className="panel-card empty-state">正在加载商品...</div>
+            ) : groupedByCategory.length === 0 ? (
+              <div className="panel-card empty-state">暂无匹配的商品</div>
+            ) : (
+              <div className="zone-list">
+                {groupedByCategory.map(([catName, items]) => (
+                  <section key={catName} className="zone-section">
+                    <div className="zone-head">
+                      <h2 className="zone-title">{catName} 专区</h2>
+                      <span className="zone-count">{items.length} 件商品</span>
+                    </div>
 
-                          <h3 className="product-name">{item.name}</h3>
-                          <p className="product-subtitle">{item.subtitle}</p>
+                    <div className="product-grid">
+                      {items.map((item) => (
+                        <article key={item.id} className="product-card">
+                          <div>
+                            <div className="product-head-row">
+                              <h3 className="product-name">{item.name}</h3>
+                              {item.badge && <span className="product-badge">{item.badge}</span>}
+                            </div>
 
-                          <div className="product-price-block">
-                            <span className="price-currency">¥</span>
-                            <span className="price-value">{Number(item.price).toFixed(1)}</span>
-                            <span className="price-unit">/ 月</span>
-                            {item.originalPrice > item.price && (
-                              <span className="price-strike">
-                                ¥{Number(item.originalPrice).toFixed(0)}
-                              </span>
+                            <div className="product-tags">
+                              <span className="spec-tag">{item.deliveryMethod}</span>
+                              <span className="spec-tag">{item.warranty}</span>
+                              <span className="spec-tag">{item.duration}</span>
+                            </div>
+
+                            {item.subtitle && (
+                              <p className="product-note">{item.subtitle}</p>
+                            )}
+
+                            <div className="product-price-block">
+                              <span className="price-currency">¥</span>
+                              <span className="price-value">{Number(item.price).toFixed(1)}</span>
+                              {item.originalPrice > item.price && (
+                                <span className="price-strike">
+                                  ¥{Number(item.originalPrice).toFixed(0)}
+                                </span>
+                              )}
+                            </div>
+
+                            {Array.isArray(item.features) && item.features.length > 0 && (
+                              <ul className="feature-list">
+                                {item.features.map((f, idx) => (
+                                  <li key={idx}>{f}</li>
+                                ))}
+                              </ul>
                             )}
                           </div>
 
-                          <div className="product-meta-row">
-                            <span className="meta-item">
-                              <ShieldCheck size={14} style={{ color: 'var(--brand)' }} />
-                              {item.warranty}
-                            </span>
-                            <span className="meta-item">
-                              <Clock size={14} style={{ color: 'var(--ink-muted)' }} />
-                              {item.duration}
-                            </span>
-                          </div>
+                          <button
+                            type="button"
+                            id={`buy-${item.id}`}
+                            className="btn btn-primary btn-block"
+                            onClick={() => {
+                              setPayExistingOrder(null);
+                              setCheckoutProduct(item);
+                            }}
+                          >
+                            立即购买
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
 
-                          <ul className="feature-list">
-                            {(item.features || []).map((f, idx) => (
-                              <li key={idx}>
-                                <Check size={15} className="feature-check" />
-                                <span>{f}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-
-                        <button
-                          type="button"
-                          id={`buy-${item.id}`}
-                          className={`btn ${featured ? 'btn-primary' : 'btn-secondary'} btn-block`}
-                          onClick={() => {
-                            setPayExistingOrder(null);
-                            setCheckoutProduct(item);
-                          }}
-                        >
-                          立即下单 · ¥{Number(item.price).toFixed(1)}
-                        </button>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
+            {/* Compact Collapsible FAQ */}
             <section className="faq-section">
-              <h2 className="section-title">购买须知与常见问题</h2>
-              <p className="section-sub">下单前如有任何疑问，随时点击右下角「在线客服」直接对话。</p>
-              <div className="faq-grid">
+              <h2 className="zone-title" style={{ marginBottom: 14 }}>购买说明</h2>
+              <div className="faq-list">
                 {FAQS.map((item) => (
-                  <div key={item.q} className="faq-item">
-                    <h3 className="faq-q">{item.q}</h3>
-                    <p className="faq-a">{item.a}</p>
-                  </div>
+                  <details key={item.q} className="faq-row">
+                    <summary className="faq-summary">
+                      <span>{item.q}</span>
+                      <ChevronDown size={16} className="faq-chevron" />
+                    </summary>
+                    <div className="faq-body">{item.a}</div>
+                  </details>
                 ))}
               </div>
             </section>
@@ -486,12 +466,7 @@ export default function App() {
             user={user}
             orders={myOrders}
             loading={ordersLoading}
-            onSignIn={() =>
-              openAuthModal({
-                defaultTab: 'login',
-                subtitle: '邮箱登录后可随时查询您的历史订单与卡密回执',
-              })
-            }
+            onSignIn={() => openAuthModal({ defaultTab: 'login' })}
             onRefreshOrders={loadBuyerData}
             onOpenPayModal={(ord) => {
               setCheckoutProduct(null);
@@ -513,19 +488,15 @@ export default function App() {
               onRefreshAdmin={loadAdminData}
             />
           ) : (
-            <section className="panel-card" style={{ maxWidth: 460, margin: '36px auto', textAlign: 'center', padding: '40px 26px' }}>
-              <LayoutDashboard size={36} style={{ color: 'var(--brand)', marginBottom: 12 }} />
-              <h2 className="section-title" style={{ marginBottom: 8 }}>店主管理后台</h2>
-              <p className="section-sub" style={{ marginBottom: 20 }}>
-                请使用管理员账号和密码登录后台，管理订单发货、客服回复与收款码设置。
-              </p>
+            <section className="panel-card" style={{ maxWidth: 420, margin: '48px auto', textAlign: 'center', padding: '36px 24px' }}>
+              <LayoutDashboard size={32} style={{ color: 'var(--brand)', marginBottom: 14 }} />
+              <h2 className="zone-title" style={{ marginBottom: 20 }}>店主管理后台</h2>
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-primary btn-block"
                 onClick={() =>
                   openAuthModal({
                     adminMode: true,
-                    subtitle: '请输入管理员账号与密码',
                     onSuccess: (u) => {
                       setUser(u);
                       if (u?.role === 'admin') navigateView('admin');
@@ -541,19 +512,21 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-          <span>{storeSettings.storeName} · OpenAI 官方直充 · 30天质保 · 人工一对一售后支持</span>
+        <div className="footer-inner">
+          <span>{storeSettings.storeName}</span>
+          <span>·</span>
+          <span>{storeSettings.serviceHours}</span>
+          <span>·</span>
           <button
             type="button"
             className="link-btn"
-            style={{ color: 'var(--ink-muted)', fontWeight: 500 }}
+            style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}
             onClick={() => {
               if (isAdmin) {
                 navigateView('admin');
               } else {
                 openAuthModal({
                   adminMode: true,
-                  subtitle: '店主管理员专用入口',
                   onSuccess: (u) => {
                     setUser(u);
                     if (u?.role === 'admin') navigateView('admin');
@@ -593,7 +566,6 @@ export default function App() {
         <AuthModal
           defaultTab={authModal.defaultTab}
           adminMode={authModal.adminMode}
-          subtitle={authModal.subtitle}
           onClose={() => setAuthModal(null)}
           onSuccess={(authedUser) => {
             setUser(authedUser);
