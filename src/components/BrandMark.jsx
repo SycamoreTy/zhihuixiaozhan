@@ -27,7 +27,7 @@ export function BrandSeal({ size = 30 }) {
         strokeWidth="3.6"
         strokeLinecap="round"
       />
-      <circle cx="44" cy="22" r="2.7" fill="#e6a972" />
+      <circle cx="44" cy="22" r="2.7" fill="#ebd09e" />
     </svg>
   );
 }
