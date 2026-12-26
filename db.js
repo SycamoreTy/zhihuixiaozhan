@@ -15,10 +15,13 @@ export const DEFAULT_PRODUCTS = [
     subtitle: '',
     badge: '',
     price: 38.8,
+    costPrice: 29.99,
     originalPrice: 0,
     duration: '1个月',
     warranty: '30天质保',
     deliveryMethod: '官方直充',
+    redeemHint: '填写您的 OpenAI 登录邮箱（切勿填写密码）',
+    upstreamId: 'up_default',
     features: [
       '官方直充，30天质保',
       '有效期 1 个月（30天）',
@@ -34,10 +37,13 @@ export const DEFAULT_PRODUCTS = [
     subtitle: '',
     badge: '热卖',
     price: 128.8,
+    costPrice: 106.99,
     originalPrice: 0,
     duration: '1个月',
     warranty: '30天质保',
     deliveryMethod: '官方直充',
+    redeemHint: '填写您的 OpenAI 登录邮箱（切勿填写密码）',
+    upstreamId: 'up_default',
     features: [
       '官方直充，30天质保',
       '有效期 1 个月（30天）',
@@ -53,10 +59,13 @@ export const DEFAULT_PRODUCTS = [
     subtitle: '',
     badge: '',
     price: 688.8,
+    costPrice: 615,
     originalPrice: 0,
     duration: '1个月',
     warranty: '30天质保',
     deliveryMethod: '官方直充',
+    redeemHint: '填写您的 OpenAI 登录邮箱（切勿填写密码）',
+    upstreamId: 'up_default',
     features: [
       '官方直充，30天质保',
       '有效期 1 个月（30天）',
@@ -64,6 +73,19 @@ export const DEFAULT_PRODUCTS = [
     ],
     active: true,
     sortOrder: 3,
+  },
+];
+
+export const DEFAULT_UPSTREAMS = [
+  {
+    id: 'up_default',
+    name: '默认人工核销渠道',
+    type: 'manual',
+    sourceUrl: '',
+    apiEndpoint: '',
+    note: '买家提交兑换后进入店主后台工单队列，可随时切换其他上游供货商，不影响已发卡密。',
+    isDefault: true,
+    active: true,
   },
 ];
 
@@ -76,6 +98,7 @@ export const DEFAULT_SETTINGS = {
   alipayQrUrl: '',
   supportQrUrl: '',
   paymentNote: '扫码付款时请备注订单号，付完点下方「我已完成付款」通知店主发货。',
+  redeemNotice: '提交兑换后一般 5~15 分钟完成核销，可随时用同一卡密查询处理进度与质保到期日。',
 };
 
 const LEGACY_ANNOUNCEMENTS = new Set([
@@ -121,6 +144,39 @@ export function generateOrderNo() {
   return `ORD-${y}${m}${d}-${rand}`;
 }
 
+export function generateCardCode(prefix = 'ZH', tag = '') {
+  const cleanPrefix =
+    String(prefix || 'ZH')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 6) || 'ZH';
+  const cleanTag = String(tag || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const part = (len) => {
+    let out = '';
+    for (let i = 0; i < len; i += 1) {
+      out += alphabet[crypto.randomInt(0, alphabet.length)];
+    }
+    return out;
+  };
+  if (cleanTag) {
+    return `${cleanPrefix}-${cleanTag}-${part(4)}-${part(4)}`;
+  }
+  return `${cleanPrefix}-${part(4)}-${part(4)}-${part(4)}`;
+}
+
+export function deriveProductCodeTag(product) {
+  const id = String(product?.id || '').toUpperCase();
+  if (id.includes('PRO100')) return 'PRO100';
+  if (id.includes('PLUS')) return 'PLUS';
+  if (id.includes('GO')) return 'GO';
+  const cleaned = id.replace(/[^A-Z0-9]/g, '').slice(0, 5);
+  return cleaned || 'VIP';
+}
+
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'store-data.json');
 
@@ -134,6 +190,8 @@ function createEmptyFileState() {
     orders: [],
     chatThreads: [],
     chatMessages: [],
+    cardKeys: [],
+    upstreams: DEFAULT_UPSTREAMS.map((u) => ({ ...u, createdAt: now, updatedAt: now })),
   };
 }
 
@@ -167,6 +225,12 @@ class FileStore {
     }
     if (!this.state.settings) {
       this.state.settings = { ...DEFAULT_SETTINGS, updatedAt: now };
+    }
+    if (!Array.isArray(this.state.cardKeys)) {
+      this.state.cardKeys = [];
+    }
+    if (!Array.isArray(this.state.upstreams) || this.state.upstreams.length === 0) {
+      this.state.upstreams = DEFAULT_UPSTREAMS.map((u) => ({ ...u, createdAt: now, updatedAt: now }));
     }
     this.flush();
   }
@@ -341,6 +405,72 @@ class FileStore {
     this.flush();
     return msg;
   }
+
+  // Card keys & redemptions
+  async createCardKeys(keys) {
+    this.state.cardKeys.unshift(...keys);
+    this.flush();
+    return keys;
+  }
+
+  async getCardKey(code) {
+    const norm = String(code || '').trim().toUpperCase();
+    return this.state.cardKeys.find((k) => k.code.toUpperCase() === norm) || null;
+  }
+
+  async listCardKeys() {
+    return [...this.state.cardKeys].sort((a, b) =>
+      (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
+    );
+  }
+
+  async updateCardKey(code, patch) {
+    const norm = String(code || '').trim().toUpperCase();
+    const idx = this.state.cardKeys.findIndex((k) => k.code.toUpperCase() === norm);
+    if (idx < 0) return null;
+    this.state.cardKeys[idx] = { ...this.state.cardKeys[idx], ...patch };
+    this.flush();
+    return this.state.cardKeys[idx];
+  }
+
+  async deleteCardKey(code) {
+    const norm = String(code || '').trim().toUpperCase();
+    this.state.cardKeys = this.state.cardKeys.filter((k) => k.code.toUpperCase() !== norm);
+    this.flush();
+  }
+
+  // Upstreams
+  async listUpstreams() {
+    return [...this.state.upstreams].sort((a, b) => {
+      if (Boolean(b.isDefault) !== Boolean(a.isDefault)) return b.isDefault ? 1 : -1;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+  }
+
+  async upsertUpstream(upstream) {
+    if (upstream.isDefault) {
+      this.state.upstreams = this.state.upstreams.map((u) => ({ ...u, isDefault: false }));
+    }
+    const idx = this.state.upstreams.findIndex((u) => u.id === upstream.id);
+    if (idx >= 0) {
+      this.state.upstreams[idx] = upstream;
+    } else {
+      this.state.upstreams.push(upstream);
+    }
+    if (!this.state.upstreams.some((u) => u.isDefault) && this.state.upstreams.length > 0) {
+      this.state.upstreams[0].isDefault = true;
+    }
+    this.flush();
+    return upstream;
+  }
+
+  async deleteUpstream(id) {
+    this.state.upstreams = this.state.upstreams.filter((u) => u.id !== id);
+    if (!this.state.upstreams.some((u) => u.isDefault) && this.state.upstreams.length > 0) {
+      this.state.upstreams[0].isDefault = true;
+    }
+    this.flush();
+  }
 }
 
 class PostgresStore {
@@ -406,6 +536,22 @@ class PostgresStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_store_chat_messages_owner ON store_chat_messages(owner_id);
+      CREATE TABLE IF NOT EXISTS store_card_keys (
+        code TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        batch_label TEXT NOT NULL DEFAULT '',
+        data JSONB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_store_card_keys_status ON store_card_keys(status);
+      CREATE INDEX IF NOT EXISTS idx_store_card_keys_updated ON store_card_keys(updated_at);
+      CREATE TABLE IF NOT EXISTS store_upstreams (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        is_default BOOLEAN NOT NULL DEFAULT false
+      );
     `);
 
     const now = new Date().toISOString();
@@ -417,21 +563,22 @@ class PostgresStore {
     } else {
       for (const row of prodRows) {
         const d = row.data || {};
-        if (LEGACY_SUBTITLES.has(d.subtitle)) {
-          const fresh = DEFAULT_PRODUCTS.find((p) => p.id === row.id);
-          if (fresh) {
-            await this.upsertProduct({
-              ...d,
-              subtitle: fresh.subtitle,
-              badge: fresh.badge,
-              originalPrice: 0,
-              duration: fresh.duration,
-              warranty: fresh.warranty,
-              deliveryMethod: fresh.deliveryMethod,
-              features: fresh.features,
-              updatedAt: now,
-            });
-          }
+        const fresh = DEFAULT_PRODUCTS.find((p) => p.id === row.id);
+        if (LEGACY_SUBTITLES.has(d.subtitle) && fresh) {
+          await this.upsertProduct({
+            ...d,
+            subtitle: fresh.subtitle,
+            badge: fresh.badge,
+            originalPrice: 0,
+            duration: fresh.duration,
+            warranty: fresh.warranty,
+            deliveryMethod: fresh.deliveryMethod,
+            costPrice: d.costPrice ?? fresh.costPrice,
+            redeemHint: d.redeemHint || fresh.redeemHint,
+            upstreamId: d.upstreamId || fresh.upstreamId,
+            features: fresh.features,
+            updatedAt: now,
+          });
         }
       }
     }
@@ -458,6 +605,13 @@ class PostgresStore {
               : cur.paymentNote,
           updatedAt: now,
         });
+      }
+    }
+
+    const { rows: upRows } = await this.pool.query('SELECT COUNT(*)::int AS cnt FROM store_upstreams');
+    if (upRows[0].cnt === 0) {
+      for (const u of DEFAULT_UPSTREAMS) {
+        await this.upsertUpstream({ ...u, createdAt: now, updatedAt: now });
       }
     }
   }
@@ -684,6 +838,99 @@ class PostgresStore {
       [msg.id, msg.ownerId, msg, msg.createdAt]
     );
     return msg;
+  }
+
+  // Card keys & redemptions
+  async createCardKeys(keys) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const k of keys) {
+        await client.query(
+          `INSERT INTO store_card_keys (code, status, product_id, batch_label, data, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [k.code, k.status, k.productId, k.batchLabel || '', k, k.createdAt, k.updatedAt]
+        );
+      }
+      await client.query('COMMIT');
+      return keys;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getCardKey(code) {
+    const norm = String(code || '').trim().toUpperCase();
+    const { rows } = await this.pool.query(
+      'SELECT data FROM store_card_keys WHERE UPPER(code) = $1 LIMIT 1',
+      [norm]
+    );
+    return rows[0]?.data || null;
+  }
+
+  async listCardKeys() {
+    const { rows } = await this.pool.query(
+      'SELECT data FROM store_card_keys ORDER BY updated_at DESC, created_at DESC'
+    );
+    return rows.map((r) => r.data);
+  }
+
+  async updateCardKey(code, patch) {
+    const existing = await this.getCardKey(code);
+    if (!existing) return null;
+    const next = { ...existing, ...patch };
+    await this.pool.query(
+      `UPDATE store_card_keys
+       SET status = $1, batch_label = $2, data = $3, updated_at = $4
+       WHERE code = $5`,
+      [next.status, next.batchLabel || '', next, next.updatedAt, existing.code]
+    );
+    return next;
+  }
+
+  async deleteCardKey(code) {
+    const norm = String(code || '').trim().toUpperCase();
+    await this.pool.query('DELETE FROM store_card_keys WHERE UPPER(code) = $1', [norm]);
+  }
+
+  // Upstreams
+  async listUpstreams() {
+    const { rows } = await this.pool.query(
+      'SELECT data FROM store_upstreams ORDER BY is_default DESC, id ASC'
+    );
+    return rows.map((r) => r.data);
+  }
+
+  async upsertUpstream(upstream) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (upstream.isDefault) {
+        await client.query(
+          `UPDATE store_upstreams SET is_default = false, data = jsonb_set(data, '{isDefault}', 'false'::jsonb)`
+        );
+      }
+      await client.query(
+        `INSERT INTO store_upstreams (id, data, is_default)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, is_default = EXCLUDED.is_default`,
+        [upstream.id, upstream, Boolean(upstream.isDefault)]
+      );
+      await client.query('COMMIT');
+      return upstream;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async deleteUpstream(id) {
+    await this.pool.query('DELETE FROM store_upstreams WHERE id = $1', [id]);
   }
 }
 

@@ -5,6 +5,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   createStore,
+  deriveProductCodeTag,
+  generateCardCode,
   generateOrderNo,
   hashPassword,
   randomId,
@@ -93,12 +95,103 @@ function sanitizeImageSource(val) {
   return '';
 }
 
+function createRateLimiter({ windowMs, max }) {
+  const buckets = new Map();
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = buckets.get(ip);
+    if (!record || now > record.resetAt) {
+      buckets.set(ip, { count: 1, resetAt: now + windowMs });
+      if (buckets.size > 2000) {
+        for (const [k, v] of buckets.entries()) {
+          if (now > v.resetAt) buckets.delete(k);
+        }
+      }
+      return next();
+    }
+    if (record.count >= max) {
+      return res.status(429).json({ error: '请求过于频繁，请稍后再试。' });
+    }
+    record.count += 1;
+    return next();
+  };
+}
+
+function toPublicProduct(p) {
+  return {
+    id: p.id,
+    category: p.category,
+    name: p.name,
+    subtitle: p.subtitle || '',
+    badge: p.badge || '',
+    price: p.price,
+    originalPrice: p.originalPrice || 0,
+    duration: p.duration,
+    warranty: p.warranty,
+    deliveryMethod: p.deliveryMethod,
+    redeemHint: p.redeemHint || '',
+    features: Array.isArray(p.features) ? p.features : [],
+    active: p.active !== false,
+    sortOrder: p.sortOrder || 1,
+    updatedAt: p.updatedAt,
+  };
+}
+
+function toPublicCardKey(k, productFallback = null) {
+  return {
+    code: k.code,
+    status: k.status,
+    productId: k.productId,
+    productName: k.productName,
+    category: k.category,
+    duration: k.duration,
+    warranty: k.warranty,
+    deliveryMethod: k.deliveryMethod,
+    redeemHint:
+      k.redeemHint ||
+      productFallback?.redeemHint ||
+      '请填写需要充值的目标账号或邮箱（切勿填写密码）',
+    targetAccount: k.targetAccount || '',
+    buyerContact: k.buyerContact || '',
+    buyerNote: k.buyerNote || '',
+    receipt: k.receipt || '',
+    failReason: k.failReason || '',
+    warrantyUntil: k.warrantyUntil || '',
+    createdAt: k.createdAt,
+    submittedAt: k.submittedAt || '',
+    completedAt: k.completedAt || '',
+    updatedAt: k.updatedAt || k.createdAt,
+  };
+}
+
+function defaultWarrantyDate(days = 30) {
+  const dt = new Date(Date.now() + days * 86400000);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+async function resolveActiveUpstream(preferredId) {
+  const upstreams = await store.listUpstreams();
+  const active = upstreams.filter((u) => u.active !== false);
+  if (preferredId) {
+    const matched = active.find((u) => u.id === preferredId);
+    if (matched) return matched;
+  }
+  return active.find((u) => u.isDefault) || active[0] || { id: 'up_default', name: '默认人工核销渠道' };
+}
+
 const adminCreds = resolveAdminCredentials();
 const store = await createStore();
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
+
+const authRateLimit = createRateLimiter({ windowMs: 60_000, max: 30 });
+const redeemRateLimit = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 // Attach session if present
 app.use(async (req, _res, next) => {
@@ -126,7 +219,7 @@ function requireAdmin(req, res, next) {
   return next();
 }
 
-// Health check (also suitable for free UptimeRobot keep-alive ping)
+// Health check (zero DB queries so UptimeRobot does not wake Neon)
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
@@ -142,10 +235,88 @@ app.get('/api/storefront', async (_req, res) => {
       store.listProducts(false),
       store.getSettings(),
     ]);
-    res.json({ products, settings });
+    res.json({
+      products: products.map(toPublicProduct),
+      settings,
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: '加载商品信息失败，请稍后重试。' });
+  }
+});
+
+// Public Card-Key Redemption Portal APIs (no login required — secret code authenticates ticket)
+app.post('/api/redeem/lookup', redeemRateLimit, async (req, res) => {
+  try {
+    const rawCode = String(req.body?.code || '').trim().toUpperCase();
+    if (!rawCode || rawCode.length < 6 || rawCode.length > 64) {
+      return res.status(400).json({ error: '请输入有效的卡密编码。' });
+    }
+    const card = await store.getCardKey(rawCode);
+    if (!card) {
+      return res.status(404).json({ error: '未找到该卡密，请核对是否有空格或拼写错误。' });
+    }
+    if (card.status === 'void') {
+      return res.status(410).json({ error: '该卡密已作废，请联系客服核实。' });
+    }
+    const prod = await store.getProduct(card.productId);
+    return res.json({ card: toPublicCardKey(card, prod) });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '查询卡密失败，请稍后重试。' });
+  }
+});
+
+app.post('/api/redeem/submit', redeemRateLimit, async (req, res) => {
+  try {
+    const rawCode = String(req.body?.code || '').trim().toUpperCase();
+    const targetAccount = String(req.body?.targetAccount || '').trim().slice(0, 160);
+    const buyerContact = String(req.body?.buyerContact || '').trim().slice(0, 100);
+    const buyerNote = String(req.body?.buyerNote || '').trim().slice(0, 300);
+
+    if (!rawCode) {
+      return res.status(400).json({ error: '请提供卡密编码。' });
+    }
+    if (!targetAccount) {
+      return res.status(400).json({ error: '请填写需要充值的目标账号或邮箱。' });
+    }
+    if (!buyerContact) {
+      return res.status(400).json({ error: '请填写联系微信号或常用邮箱，方便售后通知。' });
+    }
+
+    const card = await store.getCardKey(rawCode);
+    if (!card) {
+      return res.status(404).json({ error: '卡密不存在，请检查拼写。' });
+    }
+    if (card.status === 'void') {
+      return res.status(410).json({ error: '该卡密已作废，无法兑换。' });
+    }
+    if (!['unused', 'failed'].includes(card.status)) {
+      return res.status(409).json({ error: '该卡密已提交过兑换，请直接查看当前处理进度。' });
+    }
+
+    const prod = await store.getProduct(card.productId);
+    // Dynamically route to the currently active upstream at redemption time!
+    // Switching upstream later seamlessly routes all unredeemed keys to the new supplier.
+    const upstream = await resolveActiveUpstream(prod?.upstreamId || card.upstreamId);
+    const now = new Date().toISOString();
+
+    const updated = await store.updateCardKey(card.code, {
+      status: 'submitted',
+      targetAccount,
+      buyerContact,
+      buyerNote,
+      failReason: '',
+      upstreamId: upstream.id,
+      upstreamName: upstream.name,
+      submittedAt: now,
+      updatedAt: now,
+    });
+
+    return res.json({ card: toPublicCardKey(updated, prod) });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '提交兑换失败，请稍后重试。' });
   }
 });
 
@@ -165,21 +336,21 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', authRateLimit, async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     const rawName = String(req.body?.displayName || '').trim();
 
     if (!email || email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: '请输入有效的电子邮箱地址（支持 QQ / 163 / Gmail 等）。' });
+      return res.status(400).json({ error: '请输入有效的电子邮箱地址。' });
     }
     if (password.length < 6 || password.length > 72) {
       return res.status(400).json({ error: '密码长度需在 6~72 位之间。' });
     }
     const existing = await store.findUserByIdentifier(email);
     if (existing) {
-      return res.status(409).json({ error: '该邮箱已注册，请直接切换到「邮箱登录」。' });
+      return res.status(409).json({ error: '该邮箱已注册，请直接登录。' });
     }
 
     const displayName = (rawName || email.split('@')[0] || '买家').slice(0, 80);
@@ -215,7 +386,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', authRateLimit, async (req, res) => {
   try {
     const identifier = String(req.body?.email || req.body?.username || '').trim();
     const password = String(req.body?.password || '');
@@ -223,7 +394,6 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: '请输入账号和密码。' });
     }
 
-    // Check admin credentials first
     if (
       identifier.toLowerCase() === adminCreds.username.toLowerCase() &&
       password.length === adminCreds.password.length &&
@@ -234,7 +404,7 @@ app.post('/api/auth/login', async (req, res) => {
         role: 'admin',
         username: adminCreds.username,
         email: `${adminCreds.username}@store.local`,
-        displayName: '店主管理员',
+        displayName: '店主',
       });
       setSessionCookie(res, session.token);
       return res.json({
@@ -250,7 +420,7 @@ app.post('/api/auth/login', async (req, res) => {
 
     const user = await store.findUserByIdentifier(identifier);
     if (!user || !verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: '邮箱或密码不正确，请核对后重试。' });
+      return res.status(401).json({ error: '账号或密码不正确。' });
     }
 
     const session = await store.createSession({
@@ -305,7 +475,7 @@ app.post('/api/orders', requireAuth, async (req, res) => {
     const quantity = Math.max(1, Math.min(10, Math.round(Number(req.body?.quantity || 1))));
 
     if (!contact || contact.length > 100) {
-      return res.status(400).json({ error: '请填写有效的微信号或邮箱（1~100字）。' });
+      return res.status(400).json({ error: '请填写有效的微信号或邮箱。' });
     }
     const product = await store.getProduct(productId);
     if (!product || product.active === false) {
@@ -315,6 +485,7 @@ app.post('/api/orders', requireAuth, async (req, res) => {
     const now = new Date().toISOString();
     const unitPrice = Number(product.price);
     const totalPrice = Number((unitPrice * quantity).toFixed(2));
+    const unitCost = Number(product.costPrice || 0);
     const order = {
       id: randomId('ord_'),
       orderNo: generateOrderNo(),
@@ -329,9 +500,11 @@ app.post('/api/orders', requireAuth, async (req, res) => {
       quantity,
       unitPrice,
       totalPrice,
+      unitCost,
       paymentMethod,
       status: 'pending_payment',
       deliveryContent: '',
+      issuedCardCodes: [],
       adminNote: '',
       createdAt: now,
       updatedAt: now,
@@ -438,17 +611,21 @@ app.post('/api/chat/read', requireAuth, async (req, res) => {
 // Admin APIs
 app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
   try {
-    const [orders, threads, products, settings] = await Promise.all([
+    const [orders, threads, products, settings, cardKeys, upstreams] = await Promise.all([
       store.listAllOrders(),
       store.listAllChatThreads(),
       store.listProducts(true),
       store.getSettings(),
+      store.listCardKeys(),
+      store.listUpstreams(),
     ]);
     res.json({
       orders,
       threads,
       products,
       settings,
+      cardKeys,
+      upstreams,
       storageMode: store.mode,
       onRender: Boolean(process.env.RENDER),
     });
@@ -468,7 +645,7 @@ app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
     if (!['pending_payment', 'paid_reviewing', 'fulfilled', 'cancelled'].includes(status)) {
       return res.status(400).json({ error: '无效的订单状态。' });
     }
-    const deliveryContent = String(req.body?.deliveryContent ?? existing.deliveryContent ?? '').slice(0, 1000);
+    const deliveryContent = String(req.body?.deliveryContent ?? existing.deliveryContent ?? '').slice(0, 1500);
     const adminNote = String(req.body?.adminNote ?? existing.adminNote ?? '').slice(0, 500);
     const updated = await store.updateOrder(existing.id, {
       status,
@@ -480,6 +657,264 @@ app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: '更新订单失败。' });
+  }
+});
+
+// One-click generate self-hosted card key(s) for an existing store order and mark fulfilled
+app.post('/api/admin/orders/:id/issue-keys', requireAdmin, async (req, res) => {
+  try {
+    const order = await store.getOrderById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ error: '订单不存在。' });
+    }
+    const product = await store.getProduct(order.productId);
+    const upstream = await resolveActiveUpstream(product?.upstreamId);
+    const count = Math.max(1, Math.min(10, Number(order.quantity || 1)));
+    const tag = deriveProductCodeTag(product || { id: order.productId });
+    const now = new Date().toISOString();
+    const origin = `${req.protocol}://${req.get('host')}`;
+
+    const generated = [];
+    for (let i = 0; i < count; i += 1) {
+      let code = generateCardCode('ZH', tag);
+      while (await store.getCardKey(code)) {
+        code = generateCardCode('ZH', tag);
+      }
+      generated.push({
+        code,
+        status: 'unused',
+        productId: order.productId,
+        productName: order.productName,
+        category: order.category,
+        duration: product?.duration || '1个月',
+        warranty: product?.warranty || '30天质保',
+        deliveryMethod: product?.deliveryMethod || '官方直充',
+        redeemHint: product?.redeemHint || '',
+        price: Number(order.unitPrice || product?.price || 0),
+        costPrice: Number(product?.costPrice || order.unitCost || 0),
+        batchLabel: `站内订单 ${order.orderNo}`,
+        orderNo: order.orderNo,
+        upstreamId: upstream.id,
+        upstreamName: upstream.name,
+        targetAccount: '',
+        buyerContact: order.contact || '',
+        buyerNote: '',
+        receipt: '',
+        failReason: '',
+        warrantyUntil: '',
+        upstreamOrderRef: '',
+        createdAt: now,
+        submittedAt: '',
+        completedAt: '',
+        updatedAt: now,
+      });
+    }
+
+    await store.createCardKeys(generated);
+
+    const lines = generated.map(
+      (k, idx) =>
+        `${count > 1 ? `卡密 ${idx + 1}：` : '兑换卡密：'}${k.code}\n兑换链接：${origin}/redeem?code=${encodeURIComponent(k.code)}`
+    );
+    const deliveryContent = lines.join('\n\n');
+    const prevIssued = Array.isArray(order.issuedCardCodes) ? order.issuedCardCodes : [];
+
+    const updatedOrder = await store.updateOrder(order.id, {
+      status: 'fulfilled',
+      deliveryContent,
+      issuedCardCodes: [...prevIssued, ...generated.map((k) => k.code)],
+      adminNote:
+        order.adminNote ||
+        `打开兑换链接输入卡密提交充值账号即可，享 ${product?.warranty || '30天质保'}。`,
+      updatedAt: now,
+    });
+
+    return res.status(201).json({ order: updatedOrder, keys: generated });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '自动签发卡密失败。' });
+  }
+});
+
+// Admin Card-Key batch generation & redemption fulfillment
+app.post('/api/admin/card-keys/batch', requireAdmin, async (req, res) => {
+  try {
+    const productId = String(req.body?.productId || '').trim();
+    const count = Math.max(1, Math.min(100, Math.round(Number(req.body?.count || 1))));
+    const prefix = String(req.body?.prefix || 'ZH').trim();
+    const batchLabel = String(req.body?.batchLabel || '').trim().slice(0, 60);
+
+    const product = await store.getProduct(productId);
+    if (!product) {
+      return res.status(404).json({ error: '请选择有效的商品。' });
+    }
+    const upstream = await resolveActiveUpstream(req.body?.upstreamId || product.upstreamId);
+    const tag = deriveProductCodeTag(product);
+    const now = new Date().toISOString();
+
+    const costPrice =
+      req.body?.costPrice !== undefined && req.body?.costPrice !== ''
+        ? Math.max(0, Number(req.body.costPrice) || 0)
+        : Number(product.costPrice || 0);
+
+    const keys = [];
+    const seen = new Set();
+    for (let i = 0; i < count; i += 1) {
+      let code = generateCardCode(prefix, tag);
+      while (seen.has(code) || (await store.getCardKey(code))) {
+        code = generateCardCode(prefix, tag);
+      }
+      seen.add(code);
+      keys.push({
+        code,
+        status: 'unused',
+        productId: product.id,
+        productName: product.name,
+        category: product.category,
+        duration: product.duration,
+        warranty: product.warranty,
+        deliveryMethod: product.deliveryMethod,
+        redeemHint: product.redeemHint || '',
+        price: Number(product.price),
+        costPrice,
+        batchLabel: batchLabel || `${product.category}-${product.name}`,
+        orderNo: '',
+        upstreamId: upstream.id,
+        upstreamName: upstream.name,
+        targetAccount: '',
+        buyerContact: '',
+        buyerNote: '',
+        receipt: '',
+        failReason: '',
+        warrantyUntil: '',
+        upstreamOrderRef: '',
+        createdAt: now,
+        submittedAt: '',
+        completedAt: '',
+        updatedAt: now,
+      });
+    }
+
+    await store.createCardKeys(keys);
+    return res.status(201).json({ keys });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '批量生成卡密失败。' });
+  }
+});
+
+app.patch('/api/admin/card-keys/:code', requireAdmin, async (req, res) => {
+  try {
+    const existing = await store.getCardKey(req.params.code);
+    if (!existing) {
+      return res.status(404).json({ error: '卡密不存在。' });
+    }
+    const status = String(req.body?.status || existing.status);
+    if (!['unused', 'submitted', 'processing', 'completed', 'failed', 'void'].includes(status)) {
+      return res.status(400).json({ error: '无效的卡密状态。' });
+    }
+
+    const now = new Date().toISOString();
+    const patch = {
+      status,
+      updatedAt: now,
+    };
+
+    if (req.body?.receipt !== undefined) {
+      patch.receipt = String(req.body.receipt).slice(0, 1200);
+    }
+    if (req.body?.failReason !== undefined) {
+      patch.failReason = String(req.body.failReason).slice(0, 400);
+    }
+    if (req.body?.upstreamOrderRef !== undefined) {
+      patch.upstreamOrderRef = String(req.body.upstreamOrderRef).slice(0, 120);
+    }
+    if (req.body?.upstreamId !== undefined) {
+      const up = await resolveActiveUpstream(req.body.upstreamId);
+      patch.upstreamId = up.id;
+      patch.upstreamName = up.name;
+    }
+    if (req.body?.warrantyUntil !== undefined) {
+      patch.warrantyUntil = String(req.body.warrantyUntil).trim().slice(0, 30);
+    } else if (status === 'completed' && !existing.warrantyUntil) {
+      patch.warrantyUntil = defaultWarrantyDate(30);
+    }
+    if (status === 'completed' && !existing.completedAt) {
+      patch.completedAt = now;
+    }
+    if (status === 'completed') {
+      patch.failReason = '';
+    }
+
+    const updated = await store.updateCardKey(existing.code, patch);
+    return res.json({ card: updated });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '更新卡密状态失败。' });
+  }
+});
+
+app.delete('/api/admin/card-keys/:code', requireAdmin, async (req, res) => {
+  try {
+    const existing = await store.getCardKey(req.params.code);
+    if (!existing) {
+      return res.status(404).json({ error: '卡密不存在。' });
+    }
+    if (!['unused', 'void'].includes(existing.status)) {
+      return res.status(400).json({ error: '已进入兑换或已完成的卡密不可删除，请先保留核销记录。' });
+    }
+    await store.deleteCardKey(existing.code);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '删除卡密失败。' });
+  }
+});
+
+// Admin Upstream Channel management
+app.put('/api/admin/upstreams/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(id)) {
+      return res.status(400).json({ error: '渠道 ID 格式不正确。' });
+    }
+    const name = String(req.body?.name || '').trim().slice(0, 60);
+    if (!name) {
+      return res.status(400).json({ error: '渠道名称不能为空。' });
+    }
+    const now = new Date().toISOString();
+    const upstream = {
+      id,
+      name,
+      type: req.body?.type === 'api' ? 'api' : 'manual',
+      sourceUrl: String(req.body?.sourceUrl || '').trim().slice(0, 300),
+      apiEndpoint: String(req.body?.apiEndpoint || '').trim().slice(0, 300),
+      note: String(req.body?.note || '').trim().slice(0, 300),
+      isDefault: Boolean(req.body?.isDefault),
+      active: req.body?.active !== false,
+      createdAt: req.body?.createdAt || now,
+      updatedAt: now,
+    };
+    await store.upsertUpstream(upstream);
+    const upstreams = await store.listUpstreams();
+    return res.json({ upstream, upstreams });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '保存上游渠道失败。' });
+  }
+});
+
+app.delete('/api/admin/upstreams/:id', requireAdmin, async (req, res) => {
+  try {
+    if (req.params.id === 'up_default') {
+      return res.status(400).json({ error: '默认基础渠道不可删除，可直接编辑名称或新增其他渠道设为默认。' });
+    }
+    await store.deleteUpstream(req.params.id);
+    const upstreams = await store.listUpstreams();
+    return res.json({ upstreams });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: '删除上游渠道失败。' });
   }
 });
 
@@ -547,6 +982,9 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
     if (!Number.isFinite(price) || price <= 0 || price > 100000) {
       return res.status(400).json({ error: '售价必须为大于 0 的有效数字。' });
     }
+    const costPrice = Number.isFinite(Number(body.costPrice))
+      ? Math.max(0, Number(body.costPrice))
+      : 0;
     const features = Array.isArray(body.features)
       ? body.features.map((s) => String(s).trim().slice(0, 120)).filter(Boolean).slice(0, 10)
       : [];
@@ -557,12 +995,15 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
       subtitle: String(body.subtitle || '').trim().slice(0, 160),
       badge: String(body.badge || '').trim().slice(0, 40),
       price,
+      costPrice,
       originalPrice: Number.isFinite(Number(body.originalPrice))
-        ? Number(body.originalPrice)
-        : price,
-      duration: String(body.duration || '1 个月（30天）').trim().slice(0, 30),
-      warranty: String(body.warranty || '30天稳定质保').trim().slice(0, 40),
-      deliveryMethod: String(body.deliveryMethod || '人工直充 / 自助卡密发货').trim().slice(0, 60),
+        ? Math.max(0, Number(body.originalPrice))
+        : 0,
+      duration: String(body.duration || '1个月').trim().slice(0, 30),
+      warranty: String(body.warranty || '30天质保').trim().slice(0, 40),
+      deliveryMethod: String(body.deliveryMethod || '官方直充').trim().slice(0, 60),
+      redeemHint: String(body.redeemHint || '').trim().slice(0, 160),
+      upstreamId: String(body.upstreamId || 'up_default').trim().slice(0, 64),
       features,
       active: body.active !== false,
       sortOrder: Math.max(0, Math.min(1000, Math.round(Number(body.sortOrder || 1)))),
@@ -612,6 +1053,7 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
       alipayQrUrl: sanitizeImageSource(body.alipayQrUrl || ''),
       supportQrUrl: sanitizeImageSource(body.supportQrUrl || ''),
       paymentNote: String(body.paymentNote || '').trim().slice(0, 300),
+      redeemNotice: String(body.redeemNotice || '').trim().slice(0, 300),
       updatedAt: new Date().toISOString(),
     };
     await store.saveSettings(settings);
@@ -622,7 +1064,7 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   }
 });
 
-// Serve static Vite build & SPA fallback
+// Serve static Vite build & SPA fallback (handles /, /redeem, /orders, /admin)
 const distDir = path.join(__dirname, 'dist');
 app.use(express.static(distDir));
 
@@ -639,7 +1081,7 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.RENDER || process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
-  console.log(`AI Membership Store listening on http://localhost:${PORT} (storage: ${store.mode})`);
+  console.log(`智慧小站 listening on http://localhost:${PORT} (storage: ${store.mode})`);
   console.log(`Admin login username: ${adminCreds.username}`);
   if (adminCreds.generated) {
     console.log('Generated bootstrap admin password saved to data/admin-bootstrap.txt');

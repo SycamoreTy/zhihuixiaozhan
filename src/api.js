@@ -30,6 +30,7 @@ export const api = {
     request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
 
+  // Buyer orders
   getMyOrders: () => request('/api/orders'),
   createOrder: (payload) =>
     request('/api/orders', { method: 'POST', body: JSON.stringify(payload) }),
@@ -39,6 +40,13 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
 
+  // Public card-key redemption portal (no login needed)
+  lookupCardKey: (code) =>
+    request('/api/redeem/lookup', { method: 'POST', body: JSON.stringify({ code }) }),
+  submitCardRedemption: (payload) =>
+    request('/api/redeem/submit', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Buyer live chat
   getMyChat: () => request('/api/chat'),
   sendCustomerMessage: (text) =>
     request('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text }) }),
@@ -51,6 +59,24 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  adminIssueKeysForOrder: (id) =>
+    request(`/api/admin/orders/${encodeURIComponent(id)}/issue-keys`, { method: 'POST' }),
+  adminGenerateCardKeys: (payload) =>
+    request('/api/admin/card-keys/batch', { method: 'POST', body: JSON.stringify(payload) }),
+  adminUpdateCardKey: (code, payload) =>
+    request(`/api/admin/card-keys/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteCardKey: (code) =>
+    request(`/api/admin/card-keys/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+  adminSaveUpstream: (id, payload) =>
+    request(`/api/admin/upstreams/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteUpstream: (id) =>
+    request(`/api/admin/upstreams/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   adminGetChatMessages: (ownerId) =>
     request(`/api/admin/chat/${encodeURIComponent(ownerId)}/messages`),
   adminReplyChat: (ownerId, text) =>
@@ -80,6 +106,24 @@ export function formatTime(iso) {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function downloadTextFile(filename, content) {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function extractFirstCardCode(text) {
+  if (!text) return '';
+  const match = String(text).match(/\b[A-Z0-9]{2,6}-[A-Z0-9]{2,6}-[A-Z0-9]{4}-[A-Z0-9]{4}\b/);
+  return match ? match[0] : '';
 }
 
 export function compressImageToDataUrl(file, maxDimension = 560, quality = 0.82) {

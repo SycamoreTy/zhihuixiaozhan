@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Store,
   Search,
   LayoutDashboard,
   LogOut,
@@ -8,11 +7,15 @@ import {
   ChevronDown,
   Sun,
   Moon,
+  Ticket,
+  ArrowRight,
 } from 'lucide-react';
 import { api } from './api.js';
+import { BrandSeal, ZoneEmblem } from './components/BrandMark.jsx';
 import AuthModal from './components/AuthModal.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
 import OrderLookup from './components/OrderLookup.jsx';
+import RedeemPortal from './components/RedeemPortal.jsx';
 import ChatWidget from './components/ChatWidget.jsx';
 import AdminDashboard from './components/AdminDashboard.jsx';
 
@@ -23,15 +26,15 @@ const FAQS = [
   },
   {
     q: '直充类商品需要在备注里填密码吗？',
-    a: '不需要。切勿在订单备注中填密码，付款后店主会通过在线客服或微信发具体操作说明或卡密。',
+    a: '不需要。切勿在订单备注中填密码，付款后店主会通过在线客服或兑换页完成核销。',
   },
   {
-    q: '质保怎么售后？',
-    a: '商品详情标注了质保期限（如 30 天质保）。质保期内非违规原因异常，凭订单号联系客服补发或处理。',
+    q: '卡密在哪里兑换？',
+    a: '点击顶部「卡密兑换」进入兑换中心，输入卡密即可提交充值账号并实时查看进度，无需注册登录。',
   },
   {
-    q: '在哪里查看发货内容和卡密？',
-    a: '点击顶部「订单查询」，用下单时的邮箱登录后即可实时查看处理进度和发货回执。',
+    q: '质保期内异常怎么处理？',
+    a: '质保期内非违规原因导致的订阅异常，凭订单号或兑换卡密联系客服即可按约补发或售后处理。',
   },
 ];
 
@@ -44,6 +47,7 @@ const FALLBACK_SETTINGS = {
   alipayQrUrl: '',
   supportQrUrl: '',
   paymentNote: '扫码付款时请备注订单号，付完点下方「我已完成付款」通知店主发货。',
+  redeemNotice: '提交兑换后一般 5~15 分钟完成核销，可随时用同一卡密查询处理进度与质保到期日。',
 };
 
 function getInitialTheme() {
@@ -57,9 +61,23 @@ function getInitialTheme() {
   }
 }
 
+function getInitialRoute() {
+  if (typeof window === 'undefined') return { view: 'store', code: '' };
+  const p = window.location.pathname;
+  const params = new URLSearchParams(window.location.search);
+  const code = (params.get('code') || '').trim().toUpperCase();
+  if (p === '/admin') return { view: 'admin', code: '' };
+  if (p === '/redeem') return { view: 'redeem', code };
+  if (p === '/orders') return { view: 'orders', code: '' };
+  return { view: 'store', code: '' };
+}
+
 export default function App() {
-  const initialAdminRoute = typeof window !== 'undefined' && window.location.pathname === '/admin';
-  const [activeView, setActiveView] = useState(initialAdminRoute ? 'admin' : 'store');
+  const initialRoute = useMemo(getInitialRoute, []);
+  const [activeView, setActiveView] = useState(initialRoute.view); // store | redeem | orders | admin
+  const [redeemInitialCode, setRedeemInitialCode] = useState(initialRoute.code);
+  const [quickRedeemInput, setQuickRedeemInput] = useState('');
+
   const [theme, setTheme] = useState(getInitialTheme);
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
@@ -80,6 +98,8 @@ export default function App() {
   const [adminProducts, setAdminProducts] = useState([]);
   const [allOrders, setAllOrders] = useState([]);
   const [allThreads, setAllThreads] = useState([]);
+  const [allCardKeys, setAllCardKeys] = useState([]);
+  const [allUpstreams, setAllUpstreams] = useState([]);
   const [storageInfo, setStorageInfo] = useState(null);
 
   // Modals & chat
@@ -121,6 +141,8 @@ export default function App() {
       setAllOrders(data.orders || []);
       setAllThreads(data.threads || []);
       setAdminProducts(data.products || []);
+      setAllCardKeys(data.cardKeys || []);
+      setAllUpstreams(data.upstreams || []);
       if (data.settings) setStoreSettings({ ...FALLBACK_SETTINGS, ...data.settings });
       setStorageInfo({ storageMode: data.storageMode, onRender: data.onRender });
       setProducts((data.products || []).filter((p) => p.active !== false));
@@ -135,7 +157,7 @@ export default function App() {
       .getMe()
       .then((res) => {
         setUser(res.user || null);
-        if (initialAdminRoute && res.user?.role !== 'admin') {
+        if (initialRoute.view === 'admin' && res.user?.role !== 'admin') {
           setAuthModal({
             adminMode: true,
             onSuccess: (u) => {
@@ -148,7 +170,7 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [loadStorefront, initialAdminRoute]);
+  }, [loadStorefront, initialRoute.view]);
 
   useEffect(() => {
     if (!user) {
@@ -157,6 +179,8 @@ export default function App() {
       setCustomerMessages([]);
       setAllOrders([]);
       setAllThreads([]);
+      setAllCardKeys([]);
+      setAllUpstreams([]);
       return undefined;
     }
     setOrdersLoading(true);
@@ -171,10 +195,68 @@ export default function App() {
       } else if (activeView === 'orders' || chatOpen) {
         loadBuyerData();
       }
-    }, 4000);
+    }, 4500);
 
     return () => clearInterval(timer);
   }, [user, activeView, chatOpen, loadBuyerData, loadAdminData]);
+
+  // Browser back/forward sync
+  useEffect(() => {
+    const onPop = () => {
+      const next = getInitialRoute();
+      setActiveView(next.view);
+      if (next.code) setRedeemInitialCode(next.code);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    const name = storeSettings.storeName || '智慧小站';
+    if (activeView === 'redeem') {
+      document.title = `卡密兑换 · ${name}`;
+    } else if (activeView === 'orders') {
+      document.title = `订单查询 · ${name}`;
+    } else if (activeView === 'admin') {
+      document.title = `管理后台 · ${name}`;
+    } else {
+      document.title = name;
+    }
+  }, [activeView, storeSettings.storeName]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem('zhihui_theme', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const navigateView = (view, opts = {}) => {
+    setActiveView(view);
+    if (view === 'redeem') {
+      const code = (opts.code || '').trim().toUpperCase();
+      if (code) setRedeemInitialCode(code);
+      const target = code ? `/redeem?code=${encodeURIComponent(code)}` : '/redeem';
+      window.history.pushState({}, '', target);
+    } else if (view === 'orders') {
+      window.history.pushState({}, '', '/orders');
+    } else if (view === 'admin') {
+      window.history.pushState({}, '', '/admin');
+    } else {
+      window.history.pushState({}, '', '/');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const openAuthModal = (opts = {}) => {
     setAuthModal({
@@ -188,14 +270,17 @@ export default function App() {
     await api.logout().catch(() => {});
     setUser(null);
     if (activeView === 'admin') {
-      setActiveView('store');
-      window.history.replaceState({}, '', '/');
+      navigateView('store');
     }
   };
 
   const categories = useMemo(() => {
-    const set = new Set(products.map((p) => p.category).filter(Boolean));
-    return Array.from(set);
+    const counts = new Map();
+    for (const p of products) {
+      const c = p.category || '其他';
+      counts.set(c, (counts.get(c) || 0) + 1);
+    }
+    return Array.from(counts.entries());
   }, [products]);
 
   const visibleProducts = useMemo(() => {
@@ -223,39 +308,21 @@ export default function App() {
 
   const adminPendingCount = useMemo(() => {
     const reviewing = allOrders.filter((o) => o.status === 'paid_reviewing').length;
+    const redemptions = allCardKeys.filter(
+      (k) => k.status === 'submitted' || k.status === 'processing'
+    ).length;
     const unread = allThreads.filter((t) => t.unreadByAdmin).length;
-    return reviewing + unread;
-  }, [allOrders, allThreads]);
+    return reviewing + redemptions + unread;
+  }, [allOrders, allCardKeys, allThreads]);
 
   const openChatWithText = (msg) => {
     setChatPrefill(msg);
     setChatOpen(true);
   };
 
-  const toggleTheme = () => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      try {
-        localStorage.setItem('zhihui_theme', next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  const navigateView = (view) => {
-    setActiveView(view);
-    if (view === 'admin') {
-      window.history.replaceState({}, '', '/admin');
-    } else if (window.location.pathname === '/admin') {
-      window.history.replaceState({}, '', '/');
-    }
+  const handleQuickRedeem = (e) => {
+    e.preventDefault();
+    navigateView('redeem', { code: quickRedeemInput });
   };
 
   return (
@@ -268,9 +335,7 @@ export default function App() {
             className="brand-btn"
             onClick={() => navigateView('store')}
           >
-            <span className="brand-mark">
-              <Store size={18} />
-            </span>
+            <BrandSeal size={30} />
             <h1 className="brand-title">{storeSettings.storeName}</h1>
           </button>
 
@@ -285,11 +350,19 @@ export default function App() {
             </button>
             <button
               type="button"
+              id="nav-redeem-btn"
+              className={`nav-tab ${activeView === 'redeem' ? 'active' : ''}`}
+              onClick={() => navigateView('redeem')}
+            >
+              卡密兑换
+            </button>
+            <button
+              type="button"
               id="nav-orders-btn"
               className={`nav-tab ${activeView === 'orders' ? 'active' : ''}`}
               onClick={() => navigateView('orders')}
             >
-              订单查询
+              我的订单
               {myOrders.length > 0 && <span className="count-pill">{myOrders.length}</span>}
             </button>
             {isAdmin && (
@@ -299,7 +372,7 @@ export default function App() {
                 className={`nav-tab ${activeView === 'admin' ? 'active' : ''}`}
                 onClick={() => navigateView('admin')}
               >
-                <LayoutDashboard size={14} /> 店主后台
+                <LayoutDashboard size={14} /> 后台
                 {adminPendingCount > 0 && (
                   <span className="count-pill alert">{adminPendingCount}</span>
                 )}
@@ -333,7 +406,7 @@ export default function App() {
                 className="btn btn-secondary btn-sm"
                 onClick={() => openAuthModal({ defaultTab: 'login' })}
               >
-                <LogIn size={15} /> 登录 / 注册
+                <LogIn size={14} /> 登录
               </button>
             )}
 
@@ -355,7 +428,7 @@ export default function App() {
         {/* STOREFRONT VIEW */}
         {activeView === 'store' && (
           <>
-            {/* Shop Toolbar: Category Zones + Search */}
+            {/* Category Rail + Search */}
             <div className="shop-toolbar">
               <div className="category-pills" role="tablist" aria-label="商品分区">
                 <button
@@ -365,9 +438,10 @@ export default function App() {
                   className={`category-pill ${selectedCategory === 'ALL' ? 'active' : ''}`}
                   onClick={() => setSelectedCategory('ALL')}
                 >
-                  全部专区
+                  <span>全部</span>
+                  <span className="pill-num">{products.length}</span>
                 </button>
-                {categories.map((cat) => (
+                {categories.map(([cat, cnt]) => (
                   <button
                     key={cat}
                     type="button"
@@ -376,7 +450,8 @@ export default function App() {
                     className={`category-pill ${selectedCategory === cat ? 'active' : ''}`}
                     onClick={() => setSelectedCategory(cat)}
                   >
-                    {cat} 专区
+                    <span>{cat} 专区</span>
+                    <span className="pill-num">{cnt}</span>
                   </button>
                 ))}
               </div>
@@ -394,21 +469,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact Purchase Flow */}
-            <div className="flow-strip">
-              <span className="flow-label">下单流程</span>
-              <div className="flow-steps">
-                <span className="flow-item">1. 选商品下单</span>
-                <span className="flow-sep">→</span>
-                <span className="flow-item">2. 扫码备注单号</span>
-                <span className="flow-sep">→</span>
-                <span className="flow-item">3. 店主核对发货</span>
-                <span className="flow-sep">→</span>
-                <span className="flow-item">4. 订单页查卡密</span>
-              </div>
-            </div>
-
-            {/* Category Sections */}
+            {/* Category Zones */}
             {productsLoading ? (
               <div className="panel-card empty-state">正在加载商品...</div>
             ) : groupedByCategory.length === 0 ? (
@@ -416,85 +477,163 @@ export default function App() {
             ) : (
               <div className="zone-list">
                 {groupedByCategory.map(([catName, items]) => (
-                  <section key={catName} className="zone-section">
+                  <section key={catName}>
                     <div className="zone-head">
-                      <h2 className="zone-title">{catName} 专区</h2>
-                      <span className="zone-count">{items.length} 件商品</span>
+                      <div className="zone-head-left">
+                        <span className="zone-icon-box">
+                          <ZoneEmblem category={catName} size={17} />
+                        </span>
+                        <h2 className="zone-title">{catName} 专区</h2>
+                      </div>
+                      <span className="zone-rule" />
+                      <span className="zone-count">{items.length} 款</span>
                     </div>
 
                     <div className="product-grid">
-                      {items.map((item) => (
-                        <article key={item.id} className="product-card">
-                          <div>
-                            <div className="product-head-row">
-                              <h3 className="product-name">{item.name}</h3>
-                              {item.badge && <span className="product-badge">{item.badge}</span>}
-                            </div>
+                      {items.map((item) => {
+                        const isFeatured = Boolean(item.badge);
+                        return (
+                          <article
+                            key={item.id}
+                            className={`product-card ${isFeatured ? 'featured' : ''}`}
+                          >
+                            <div>
+                              <div className="product-head-row">
+                                <h3 className="product-name">{item.name}</h3>
+                                {item.badge && <span className="product-badge">{item.badge}</span>}
+                              </div>
 
-                            <div className="product-tags">
-                              <span className="spec-tag">{item.deliveryMethod}</span>
-                              <span className="spec-tag">{item.warranty}</span>
-                              <span className="spec-tag">{item.duration}</span>
-                            </div>
+                              <div className="product-price-block">
+                                <span className="price-currency">¥</span>
+                                <span className="price-value">{Number(item.price).toFixed(1)}</span>
+                                <span className="price-unit">/ {item.duration}</span>
+                                {item.originalPrice > item.price && (
+                                  <span className="price-strike">
+                                    ¥{Number(item.originalPrice).toFixed(0)}
+                                  </span>
+                                )}
+                              </div>
 
-                            {item.subtitle && (
-                              <p className="product-note">{item.subtitle}</p>
-                            )}
+                              <div className="product-tags">
+                                <span className="spec-tag">{item.deliveryMethod}</span>
+                                <span className="spec-tag">{item.warranty}</span>
+                              </div>
 
-                            <div className="product-price-block">
-                              <span className="price-currency">¥</span>
-                              <span className="price-value">{Number(item.price).toFixed(1)}</span>
-                              {item.originalPrice > item.price && (
-                                <span className="price-strike">
-                                  ¥{Number(item.originalPrice).toFixed(0)}
-                                </span>
+                              {item.subtitle && <p className="product-note">{item.subtitle}</p>}
+
+                              {Array.isArray(item.features) && item.features.length > 0 && (
+                                <ul className="feature-list">
+                                  {item.features.map((f, idx) => (
+                                    <li key={idx}>
+                                      <span className="feature-dot" />
+                                      <span>{f}</span>
+                                    </li>
+                                  ))}
+                                </ul>
                               )}
                             </div>
 
-                            {Array.isArray(item.features) && item.features.length > 0 && (
-                              <ul className="feature-list">
-                                {item.features.map((f, idx) => (
-                                  <li key={idx}>{f}</li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            id={`buy-${item.id}`}
-                            className="btn btn-primary btn-block"
-                            onClick={() => {
-                              setPayExistingOrder(null);
-                              setCheckoutProduct(item);
-                            }}
-                          >
-                            立即购买
-                          </button>
-                        </article>
-                      ))}
+                            <button
+                              type="button"
+                              id={`buy-${item.id}`}
+                              className={`btn ${isFeatured ? 'btn-primary' : 'btn-ink'} btn-block`}
+                              onClick={() => {
+                                setPayExistingOrder(null);
+                                setCheckoutProduct(item);
+                              }}
+                            >
+                              立即下单
+                            </button>
+                          </article>
+                        );
+                      })}
                     </div>
                   </section>
                 ))}
               </div>
             )}
 
-            {/* Compact Collapsible FAQ */}
-            <section className="faq-section">
-              <h2 className="zone-title" style={{ marginBottom: 14 }}>购买说明</h2>
-              <div className="faq-list">
-                {FAQS.map((item) => (
-                  <details key={item.q} className="faq-row">
-                    <summary className="faq-summary">
-                      <span>{item.q}</span>
-                      <ChevronDown size={16} className="faq-chevron" />
-                    </summary>
-                    <div className="faq-body">{item.a}</div>
-                  </details>
-                ))}
-              </div>
-            </section>
+            {/* Lower Utility Section: Quick Card-Key Redeem + Purchase Rules */}
+            <div className="utility-grid">
+              <section className="utility-card">
+                <div className="utility-card-head">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Ticket size={18} style={{ color: 'var(--brand)' }} />
+                    <h2 className="zone-title" style={{ fontSize: 16 }}>
+                      已有卡密？自助兑换
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => navigateView('redeem')}
+                  >
+                    打开兑换页 →
+                  </button>
+                </div>
+
+                <form className="quick-redeem-form" onSubmit={handleQuickRedeem}>
+                  <input
+                    id="home-quick-redeem-input"
+                    className="input mono"
+                    style={{ textTransform: 'uppercase' }}
+                    placeholder="输入卡密，如 ZH-PLUS-XXXX-XXXX"
+                    value={quickRedeemInput}
+                    onChange={(e) => setQuickRedeemInput(e.target.value.toUpperCase())}
+                  />
+                  <button type="submit" className="btn btn-primary">
+                    去兑换 <ArrowRight size={14} />
+                  </button>
+                </form>
+
+                <div className="flow-mini-grid">
+                  <div className="flow-mini-item">
+                    <span className="flow-mini-num">1</span>
+                    <span>选商品提交订单</span>
+                  </div>
+                  <div className="flow-mini-item">
+                    <span className="flow-mini-num">2</span>
+                    <span>扫码备注订单号</span>
+                  </div>
+                  <div className="flow-mini-item">
+                    <span className="flow-mini-num">3</span>
+                    <span>店主核对后发货</span>
+                  </div>
+                  <div className="flow-mini-item">
+                    <span className="flow-mini-num">4</span>
+                    <span>查单或卡密兑换</span>
+                  </div>
+                </div>
+              </section>
+
+              <section className="utility-card">
+                <h2 className="zone-title" style={{ fontSize: 16, marginBottom: 12 }}>
+                  购买与售后说明
+                </h2>
+                <div className="faq-list">
+                  {FAQS.map((item) => (
+                    <details key={item.q} className="faq-row">
+                      <summary className="faq-summary">
+                        <span>{item.q}</span>
+                        <ChevronDown size={15} className="faq-chevron" />
+                      </summary>
+                      <div className="faq-body">{item.a}</div>
+                    </details>
+                  ))}
+                </div>
+              </section>
+            </div>
           </>
+        )}
+
+        {/* DEDICATED CARD-KEY REDEMPTION VIEW (/redeem) */}
+        {activeView === 'redeem' && (
+          <RedeemPortal
+            initialCode={redeemInitialCode}
+            storeSettings={storeSettings}
+            onOpenChatWithText={openChatWithText}
+            onBackToStore={() => navigateView('store')}
+          />
         )}
 
         {/* ORDERS VIEW */}
@@ -510,24 +649,32 @@ export default function App() {
               setPayExistingOrder(ord);
             }}
             onOpenChatWithText={openChatWithText}
+            onGoRedeem={(code) => navigateView('redeem', { code })}
           />
         )}
 
         {/* ADMIN VIEW */}
-        {activeView === 'admin' && (
-          isAdmin ? (
+        {activeView === 'admin' &&
+          (isAdmin ? (
             <AdminDashboard
               products={adminProducts}
               storeSettings={storeSettings}
               allOrders={allOrders}
               allThreads={allThreads}
+              allCardKeys={allCardKeys}
+              allUpstreams={allUpstreams}
               storageInfo={storageInfo}
               onRefreshAdmin={loadAdminData}
             />
           ) : (
-            <section className="panel-card" style={{ maxWidth: 420, margin: '48px auto', textAlign: 'center', padding: '36px 24px' }}>
+            <section
+              className="panel-card"
+              style={{ maxWidth: 420, margin: '48px auto', textAlign: 'center', padding: '36px 24px' }}
+            >
               <LayoutDashboard size={32} style={{ color: 'var(--brand)', marginBottom: 14 }} />
-              <h2 className="zone-title" style={{ marginBottom: 20 }}>店主管理后台</h2>
+              <h2 className="zone-title" style={{ marginBottom: 20 }}>
+                店主管理后台
+              </h2>
               <button
                 type="button"
                 className="btn btn-primary btn-block"
@@ -544,36 +691,46 @@ export default function App() {
                 登录管理后台
               </button>
             </section>
-          )
-        )}
+          ))}
       </main>
 
       <footer className="footer">
         <div className="footer-inner">
-          <span>{storeSettings.storeName}</span>
-          <span>·</span>
-          <span>{storeSettings.serviceHours}</span>
-          <span>·</span>
-          <button
-            type="button"
-            className="link-btn"
-            style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}
-            onClick={() => {
-              if (isAdmin) {
-                navigateView('admin');
-              } else {
-                openAuthModal({
-                  adminMode: true,
-                  onSuccess: (u) => {
-                    setUser(u);
-                    if (u?.role === 'admin') navigateView('admin');
-                  },
-                });
-              }
-            }}
-          >
-            店主后台
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ color: 'var(--ink-primary)' }}>{storeSettings.storeName}</strong>
+            <span>·</span>
+            <span>{storeSettings.serviceHours}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <button
+              type="button"
+              className="link-btn"
+              style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}
+              onClick={() => navigateView('redeem')}
+            >
+              卡密兑换中心
+            </button>
+            <button
+              type="button"
+              className="link-btn"
+              style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}
+              onClick={() => {
+                if (isAdmin) {
+                  navigateView('admin');
+                } else {
+                  openAuthModal({
+                    adminMode: true,
+                    onSuccess: (u) => {
+                      setUser(u);
+                      if (u?.role === 'admin') navigateView('admin');
+                    },
+                  });
+                }
+              }}
+            >
+              店主后台
+            </button>
+          </div>
         </div>
       </footer>
 

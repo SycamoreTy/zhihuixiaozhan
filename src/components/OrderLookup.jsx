@@ -9,8 +9,9 @@ import {
   Clock,
   PackageCheck,
   XCircle,
+  Ticket,
 } from 'lucide-react';
-import { api, formatTime } from '../api.js';
+import { api, extractFirstCardCode, formatTime } from '../api.js';
 
 export const STATUS_LABELS = {
   pending_payment: '待付款',
@@ -27,6 +28,7 @@ export default function OrderLookup({
   onRefreshOrders,
   onOpenPayModal,
   onOpenChatWithText,
+  onGoRedeem,
 }) {
   const [search, setSearch] = useState('');
   const [copiedId, setCopiedId] = useState('');
@@ -65,9 +67,14 @@ export default function OrderLookup({
 
   if (!user) {
     return (
-      <section className="panel-card" style={{ maxWidth: 460, margin: '40px auto', textAlign: 'center', padding: '38px 24px' }}>
-        <PackageCheck size={34} style={{ color: 'var(--brand)', marginBottom: 14 }} />
-        <h2 className="zone-title" style={{ marginBottom: 18 }}>登录后查看历史订单与发货卡密</h2>
+      <section
+        className="panel-card"
+        style={{ maxWidth: 440, margin: '36px auto', textAlign: 'center', padding: '36px 24px' }}
+      >
+        <PackageCheck size={32} style={{ color: 'var(--brand)', marginBottom: 14 }} />
+        <h2 className="zone-title" style={{ marginBottom: 18 }}>
+          登录后查看订单与发货卡密
+        </h2>
         <button type="button" id="orders-signin-btn" className="btn btn-primary" onClick={onSignIn}>
           登录 / 注册
         </button>
@@ -103,6 +110,9 @@ export default function OrderLookup({
             const step1Done = true;
             const step2Done = order.status === 'paid_reviewing' || order.status === 'fulfilled';
             const step3Done = order.status === 'fulfilled';
+            const redeemCode =
+              (Array.isArray(order.issuedCardCodes) && order.issuedCardCodes[0]) ||
+              extractFirstCardCode(order.deliveryContent);
 
             return (
               <article key={order.id} className="order-card">
@@ -134,7 +144,7 @@ export default function OrderLookup({
                       <CheckCircle2 size={14} /> 1. 已下单
                     </div>
                     <div className={`progress-step ${step2Done ? 'done' : ''}`}>
-                      <Clock size={14} /> 2. 已付款待发货
+                      <Clock size={14} /> 2. 待核对发货
                     </div>
                     <div className={`progress-step ${step3Done ? 'done' : ''}`}>
                       <PackageCheck size={14} /> 3. 已发货
@@ -161,7 +171,9 @@ export default function OrderLookup({
                   </div>
                   <div>
                     <div className="meta-label">付款方式</div>
-                    <div className="meta-value">{order.paymentMethod === 'alipay' ? '支付宝' : '微信支付'}</div>
+                    <div className="meta-value">
+                      {order.paymentMethod === 'alipay' ? '支付宝' : '微信支付'}
+                    </div>
                   </div>
                 </div>
 
@@ -175,22 +187,33 @@ export default function OrderLookup({
                   <div className="delivery-box">
                     <div className="delivery-box-head">
                       <span>发货内容 / 卡密</span>
-                      {order.deliveryContent && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleCopy(order.deliveryContent, `del-${order.id}`)}
-                        >
-                          {copiedId === `del-${order.id}` ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedId === `del-${order.id}` ? '已复制' : '复制内容'}
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {redeemCode && onGoRedeem && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => onGoRedeem(redeemCode)}
+                          >
+                            <Ticket size={13} /> 前往兑换卡密
+                          </button>
+                        )}
+                        {order.deliveryContent && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleCopy(order.deliveryContent, `del-${order.id}`)}
+                          >
+                            {copiedId === `del-${order.id}` ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedId === `del-${order.id}` ? '已复制' : '复制内容'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <pre className="delivery-content">
                       {order.deliveryContent || '已标记发货，请查看客服消息。'}
                     </pre>
                     {order.adminNote && (
-                      <div style={{ marginTop: 8, fontSize: 13, color: 'var(--brand-hover)' }}>
+                      <div style={{ marginTop: 8, fontSize: 13, color: 'var(--brand)' }}>
                         说明：{order.adminNote}
                       </div>
                     )}
